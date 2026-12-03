@@ -31,6 +31,12 @@ pub trait Channel: Send + Sync {
     /// Ends the channel and releases its resources. Safe to call more than once, and after a failure.
     fn close(&self);
 
+    /// Ends one blocked [`receive`](Self::receive), or the next one if none is blocked, early with [`Failure::Timeout`], so a
+    /// reader thread can be told to stop without closing a channel its owner means to reuse. Messages already held are still
+    /// returned first, and the channel stays open and usable. A reader that returns a message or the end consumes the wake.
+    /// The default does nothing: a channel whose `receive` can block longer than its caller wants to wait should override it.
+    fn wake(&self) {}
+
     /// Changes the largest message this channel takes from now on, both ways, so a server can hold an unproven peer
     /// to a small limit and raise it once the peer is proven. A channel with no limit of its own ignores it.
     fn set_max_message(&self, _bytes: usize) {}
@@ -181,6 +187,10 @@ impl Channel for alloc::boxed::Box<dyn Channel> {
 
     fn close(&self) {
         (**self).close();
+    }
+
+    fn wake(&self) {
+        (**self).wake();
     }
 
     fn set_max_message(&self, bytes: usize) {

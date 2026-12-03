@@ -101,6 +101,8 @@ struct Slot {
     peer_closed: bool,
     failed: Option<Failure>,
     dropped: u64,
+    /// `wake` was called and no `receive` has taken it yet.
+    woken: bool,
 }
 
 impl Slot {
@@ -122,6 +124,7 @@ impl Slot {
             peer_closed: false,
             failed: None,
             dropped: 0,
+            woken: false,
         }
     }
 
@@ -823,6 +826,7 @@ impl Engine {
         loop {
             let slot = state.slot(number);
             if let Some(message) = slot.messages.pop_front() {
+                slot.woken = false;
                 state.release(number, cost(message.len()), false);
                 drop(state);
                 self.space.notify_all();
@@ -839,11 +843,22 @@ impl Engine {
                 Some(None) => return Ok(None),
                 None => {}
             }
+            let slot = state.slot(number);
+            if slot.woken {
+                slot.woken = false;
+                return Err(Failure::Timeout);
+            }
             if deadline::passed(until) {
                 return Err(Failure::Timeout);
             }
             state = wait_until(&self.inbox, state, until);
         }
+    }
+
+    /// Ends one blocked or the next `receive` of `number` early with a timeout.
+    pub(super) fn wake(&self, number: u16) {
+        locked(&self.state).slot(number).woken = true;
+        self.inbox.notify_all();
     }
 
     pub(super) fn close_channel(&self, number: u16) {

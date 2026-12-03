@@ -40,6 +40,8 @@ pub(crate) struct Inbound {
     pub(crate) receive_now: usize,
     /// From this position on, this bound.
     pub(crate) staged: Option<(u64, usize)>,
+    /// `wake` was called and no `receive` has taken it yet.
+    pub(crate) woken: bool,
     /// `close` has been called.
     pub(crate) closed: bool,
     /// While closing: when bytes last arrived, which the reader discards until the peer's end.
@@ -133,6 +135,7 @@ impl Shared {
                 pending: pending.max(1),
                 receive_now: max_message,
                 staged: None,
+                woken: false,
                 closed: false,
                 heard: None,
                 linger_over: false,

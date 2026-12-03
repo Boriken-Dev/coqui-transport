@@ -375,6 +375,7 @@ impl Channel for StreamChannel {
         loop {
             if let Some(message) = inbound.messages.pop_front() {
                 inbound.taken += 1;
+                inbound.woken = false;
                 drop(inbound);
                 self.shared.taken.notify_all();
                 return Ok(Some(message));
@@ -384,6 +385,10 @@ impl Channel for StreamChannel {
                 Some(End::Failed(failure)) => return Err(failure),
                 None if inbound.closed => return Ok(None),
                 None => {}
+            }
+            if inbound.woken {
+                inbound.woken = false;
+                return Err(Failure::Timeout);
             }
             if deadline::passed(deadline) {
                 return Err(Failure::Timeout);
@@ -420,6 +425,11 @@ impl Channel for StreamChannel {
         self.shared.end_stream();
         self.join(&self.writer, WRITER);
         self.join(&self.reader, READER);
+    }
+
+    fn wake(&self) {
+        locked(&self.shared.inbound).woken = true;
+        self.shared.arrived.notify_all();
     }
 
     fn set_max_message(&self, bytes: usize) {
