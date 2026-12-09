@@ -861,6 +861,11 @@ impl Engine {
         self.inbox.notify_all();
     }
 
+    /// Cancels a wake of `number` that no `receive` has spent.
+    pub(super) fn unwake(&self, number: u16) {
+        locked(&self.state).slot(number).woken = false;
+    }
+
     pub(super) fn close_channel(&self, number: u16) {
         {
             let mut state = locked(&self.state);

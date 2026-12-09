@@ -137,3 +137,67 @@ fn the_default_wake_does_nothing() {
     }
     Silent.wake();
 }
+
+#[test]
+fn a_wake_with_no_unwake_still_ends_the_next_receive_early() {
+    let (reader, _writer) = streams();
+    reader.wake();
+    let started = Instant::now();
+    assert_eq!(reader.receive(LONG), Err(Failure::Timeout));
+    assert!(started.elapsed() < PROMPT);
+}
+
+#[test]
+fn an_unwake_leaves_the_next_receive_waiting_out_its_timeout() {
+    let (reader, writer) = streams();
+    reader.wake();
+    reader.unwake();
+    let started = Instant::now();
+    assert_eq!(
+        reader.receive(Some(Duration::from_millis(300))),
+        Err(Failure::Timeout)
+    );
+    assert!(started.elapsed() >= Duration::from_millis(250));
+    usable_after(&reader, &writer);
+}
+
+#[test]
+fn an_unwake_after_a_message_arrived_leaves_the_message() {
+    let (reader, writer) = streams();
+    reader.wake();
+    writer.send(b"held").unwrap();
+    thread::sleep(Duration::from_millis(100));
+    reader.unwake();
+    assert_eq!(reader.receive(WAIT).unwrap(), Some(b"held".to_vec()));
+}
+
+#[test]
+fn an_unwake_of_a_mux_channel_and_through_a_box_waits_out_the_timeout() {
+    let (one, other) = streams();
+    let near = Mux::start(one).unwrap();
+    let _far = Mux::start(other).unwrap();
+    let channel: Box<dyn Channel> = Box::new(near.channel(1).unwrap());
+    channel.wake();
+    channel.unwake();
+    let started = Instant::now();
+    assert_eq!(
+        channel.receive(Some(Duration::from_millis(300))),
+        Err(Failure::Timeout)
+    );
+    assert!(started.elapsed() >= Duration::from_millis(250));
+}
+
+#[test]
+fn the_default_unwake_does_nothing() {
+    struct Silent;
+    impl Channel for Silent {
+        fn send(&self, _: &[u8]) -> Result<(), Failure> {
+            Ok(())
+        }
+        fn receive(&self, _: Option<Duration>) -> Result<Option<Vec<u8>>, Failure> {
+            Ok(None)
+        }
+        fn close(&self) {}
+    }
+    Silent.unwake();
+}

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and usable, so a reader can be stopped without closing a channel meant for reuse. A message already held is returned first, and a
   `receive` that returns a message or the end spends the wake. The default does nothing; `StreamChannel` and `MuxChannel` implement it,
   and `Box<dyn Channel>` forwards it.
+- `Channel::unwake`: cancels a `wake` that no `receive` has spent, so the next `receive` waits for its own timeout; a held message is
+  never touched. The default does nothing; `StreamChannel` and `MuxChannel` implement it, and `Box<dyn Channel>` forwards it.
 
 - `frame::versioned`: the versioned frame, version 1: version, kind (message, datagram, close), channel (`u16`), sequence (`u32`),
   payload and a CRC-32C, 12 bytes of overhead, in one message of a `Channel`. `Frame` (`encode`, `decode`), `Kind`, `DecodeError`,

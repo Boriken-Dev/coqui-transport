@@ -27,6 +27,7 @@ pub trait Channel: Send + Sync {
     fn receive(&self, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, Failure>;   // None: the peer closed in order
     fn close(&self);                                                                       // repeatable, also after a failure
     fn wake(&self) {}                                                                      // ends one blocked or the next receive early; default no-op
+    fn unwake(&self) {}                                                                    // cancels a wake no receive spent; default no-op
     fn set_max_message(&self, _bytes: usize) {}                                            // both ways, from now on; default ignores it
     fn set_max_receive(&self, _bytes: usize) {}
     fn set_max_receive_after(&self, messages: usize, bytes: usize) -> Result<(), Failure> { /* 0: set_max_receive; else Err(Unsupported) */ }
@@ -49,7 +50,9 @@ failure ended the channel. `send`: `Failure::Protocol` for a message outside its
 stopped without closing a channel that is to be reused. A message already held is still returned first, and a `receive` that
 returns a message or the end spends the wake. The channel stays open. `StreamChannel` (TCP, stdio, process), `MuxChannel` (the wake
 is the one logical channel's) and `Box<dyn Channel>` implement it; the default does nothing, so a channel whose `receive` can block
-should override it. `AsyncChannel` has none: dropping its future cancels the wait.
+should override it. `unwake()` cancels a wake that no `receive` has spent, for a caller that woke a reader it has since joined and
+must leave the channel as it found it: it never touches a held message, and the next `receive` waits for its own timeout. The
+same types implement it (`Box<dyn Channel>` forwards it); the default does nothing. `AsyncChannel` has none: dropping its future cancels the wait.
 
 `set_max_receive_after(n, bytes)` stages the read bound by position: the next `n` messages `receive` has not returned are held to
 the bound in force, every one after them to `bytes`, however far the driver reads ahead. Positions count from what `receive` has
