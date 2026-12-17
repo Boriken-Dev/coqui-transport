@@ -70,7 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- `coqui-builder` is at revision fe34266.
+- `coqui-builder` is at revision 8b640c3.
 - The stream channel builders are derived by coqui-builder from `StreamChannelParts<C, S>` (the settings, the `codec` and
   the `stream` as inputs): `StreamChannelBuilder::new().codec(c).max_message(1024usize).stream(s).build()`, which
   gives `Result<StreamChannel, BuildError<io::Error>>`, and for `asynch` `Result<StreamChannel, Missing>`. The
