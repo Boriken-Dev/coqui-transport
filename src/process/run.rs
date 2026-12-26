@@ -216,11 +216,15 @@ impl Process {
     /// **Nothing it started outlives the call.** Once the program has ended, what it started has the
     /// [`linger`](RunSettings::linger) to close the pipes it was given; then, or at a limit, the
     /// whole tree is ended and collected, whether or not it holds a pipe. The call leaves no thread
-    /// behind. What the module says of the tree holds here: a process that got out of it (on Unix,
-    /// one that left the group and whose parent has ended; on Windows, one started in the instant
-    /// before its parent joined the job) is left running. On Unix the call gives up its ends of the
-    /// pipes such a process holds; on Windows it waits 5 s for them, and the thread on a pipe still
-    /// open then stays until that pipe is closed.
+    /// behind.
+    ///
+    /// What the module says of the tree holds here, so a process out of its reach is left running:
+    /// on Unix one that left the process group (Linux and Android still end it while the program
+    /// and every process between them run), on Windows one started in the instant before its parent
+    /// joined the job. Where the system cannot look at an ended process without collecting it
+    /// (OpenBSD, Cygwin), what a program that ended by itself left running is not ended either. On
+    /// Unix the call gives up its ends of the pipes such a process holds; on Windows it waits 5 s
+    /// for them, and the thread on a pipe still open then stays until that pipe is closed.
     ///
     /// The program gets no console window of its own on Windows.
     ///

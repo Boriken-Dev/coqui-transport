@@ -440,9 +440,11 @@ itself with code 0 may still have had its output cut. The exit of a stopped prog
 on Windows). `Err`: the program or a thread could not start, a pipe failed, or the system refused to end or tell of the process.
 
 Nothing the program started outlives the call, whether or not it holds a pipe: the whole tree is ended and the program
-collected. The exceptions are the tree's (below): a Unix process that left the group after its parent ended, and a Windows one
-started before its parent joined the job. On Unix the call gives up its ends of the pipes such a process holds and leaves no
-thread; on Windows it waits 5 s, and a thread on a pipe still open stays until the pipe closes. No console window on Windows.
+collected. The exceptions are the tree's (below): a Unix process that left the group (Linux and Android still end it while the
+program and every process between them run), a Windows one started before its parent joined the job, and on OpenBSD and Cygwin
+anything a program that ended by itself left running. On Unix the call gives up its ends of the pipes such a process holds and
+leaves no thread; on Windows it waits 5 s, and a thread on a pipe still open stays until the pipe closes. No console window on
+Windows.
 
 `Process::start` runs the program with standard input and output piped and standard error per `stderr`: `capture` (default) drains it
 on a thread of its own into the newest `stderr_tail` bytes (older bytes are counted in `dropped`; 0 keeps none), so a child that logs
