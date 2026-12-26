@@ -25,7 +25,7 @@ default = []
 tokio = ["dep:tokio"]
 # `process`: a child process with piped standard streams as a stream, whose whole tree ends with it. The operating
 # system's calls come through `rustix` on Unix and `win32job` on Windows, so this crate holds no `unsafe` code.
-process = ["dep:rustix", "dep:win32job"]
+process = ["dep:rustix", "dep:win32job", "dep:zeroize"]
 
 [dependencies]
 # Describes, fills and builds the stream channel's settings and its builder; alpha, by revision, as the family pins it.
@@ -33,6 +33,8 @@ coqui-builder = { git = "https://github.com/Boriken-Dev/coqui-builder", rev = "c
 # Async I/O, behind `tokio`: `io-util` for split halves and read/write calls, `net` for TCP, `sync` for the locks a
 # channel's two directions take, `time` for timeouts. No runtime: the caller's runs it.
 tokio = { version = "1", default-features = false, features = ["io-util", "net", "sync", "time"], optional = true }
+# Wipes what a program was given and said, which may be a secret; behind `process`.
+zeroize = { version = "1", default-features = false, features = ["alloc"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 # Signalling a process group, reading a child's exit without collecting it, and pipe reads that can be given up, which

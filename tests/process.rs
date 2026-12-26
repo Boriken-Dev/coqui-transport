@@ -837,7 +837,7 @@ fn a_run_takes_all_the_output() -> Outcome {
     let bytes = 4 * 1024 * 1024 + 3;
     let output = run("emit", bytes, b"", RunSettings::new())?;
     ensure(output.success(), &told(&output))?;
-    ensure(output.stdout == pattern(bytes), "the output changed")?;
+    ensure(*output.stdout == pattern(bytes), "the output changed")?;
     ensure(
         output.stderr.is_empty() && output.stderr_dropped == 0,
         &told(&output),
@@ -851,7 +851,7 @@ fn a_run_keeps_output_up_to_its_limit() -> Outcome {
         let kept = limits(|s| s.max_stdout = limit);
         let output = run("emit", limit, b"", kept)?;
         ensure(output.success(), &told(&output))?;
-        ensure(output.stdout == pattern(limit), "the output changed")?;
+        ensure(*output.stdout == pattern(limit), "the output changed")?;
 
         for role in ["emit", "emit-and-stay"] {
             let start = Instant::now();
@@ -860,7 +860,7 @@ fn a_run_keeps_output_up_to_its_limit() -> Outcome {
                 output.stopped == Some(Limit::Stdout) && !output.success(),
                 &format!("{role} at {limit}: {}", told(&output)),
             )?;
-            ensure(output.stdout == pattern(limit), "not the first bytes")?;
+            ensure(*output.stdout == pattern(limit), "not the first bytes")?;
             ensure(
                 start.elapsed() < Duration::from_secs(40),
                 "the run did not end at once",
@@ -874,7 +874,7 @@ fn a_run_keeps_output_up_to_its_limit() -> Outcome {
     });
     let output = run("emit-and-stay", 100_000, b"", kept)?;
     ensure(output.stopped == Some(Limit::Time), &told(&output))?;
-    ensure(output.stdout == pattern(100_000), "the output was lost")?;
+    ensure(*output.stdout == pattern(100_000), "the output was lost")?;
 
     let start = Instant::now();
     let output = run("flood", 0, b"", limits(|s| s.max_stdout = 1024 * 1024))?;
@@ -916,7 +916,7 @@ fn a_run_gives_its_input() -> Outcome {
     let input = pattern(8 * 1024 * 1024 + 5);
     let output = run("cat", 0, &input, RunSettings::new())?;
     ensure(output.success(), &told(&output))?;
-    ensure(output.stdout == input, "the input came back changed")?;
+    ensure(*output.stdout == input, "the input came back changed")?;
 
     let output = run("cat", 0, b"", RunSettings::new())?;
     ensure(output.success() && output.stdout.is_empty(), &told(&output))?;
@@ -945,7 +945,7 @@ fn a_run_tells_standard_error() -> Outcome {
         output.exit.code == Some(3) && output.stopped.is_none() && !output.success(),
         &told(&output),
     )?;
-    ensure(output.stderr == b"it broke\n", &told(&output))?;
+    ensure(*output.stderr == b"it broke\n", &told(&output))?;
 
     let launch = me("noisy-run").env(NOISE, "1048576");
     let settings = limits(|s| {
@@ -954,7 +954,7 @@ fn a_run_tells_standard_error() -> Outcome {
     });
     let output = Process::run(launch, b"", settings).map_err(io)?;
     ensure(output.success(), &told(&output))?;
-    ensure(output.stdout == b"done", &told(&output))?;
+    ensure(*output.stdout == b"done", &told(&output))?;
     let written = 1_048_576 + "\nthe last line\n".len() as u64;
     ensure(output.stderr.len() == 4096, "the tail is not its bound")?;
     ensure(
@@ -1003,7 +1003,7 @@ fn a_run_leaves_nothing_running() -> Outcome {
     for role in ["leave-holding", "leave-quiet"] {
         let (output, taken, beating) = run_over_a_heartbeat(role, &input, RunSettings::new())?;
         ensure(output.success(), &format!("{role}: {}", told(&output)))?;
-        ensure(output.stdout == b"left", &told(&output))?;
+        ensure(*output.stdout == b"left", &told(&output))?;
         ensure(
             taken < Duration::from_secs(40),
             &format!("{role} took {taken:?}"),
@@ -1016,7 +1016,7 @@ fn a_run_leaves_nothing_running() -> Outcome {
     let time = limits(|s| s.time_limit = Duration::from_secs(8));
     let (output, _, beating) = run_over_a_heartbeat("leave-and-stay", b"", time)?;
     ensure(output.stopped == Some(Limit::Time), &told(&output))?;
-    ensure(output.stdout == b"left", &told(&output))?;
+    ensure(*output.stdout == b"left", &told(&output))?;
     ensure(!beating, "still beating after the time limit")
 }
 
@@ -1028,7 +1028,7 @@ fn a_run_waits_for_its_pipes_within_bounds() -> Outcome {
     let output = run("leave-late-writer", 0, b"", patient)?;
     ensure(output.success(), &told(&output))?;
     ensure(
-        output.stdout == b"late",
+        *output.stdout == b"late",
         "the late writer was not waited for",
     )?;
     ensure(
@@ -1056,7 +1056,7 @@ fn a_run_gives_up_on_a_process_out_of_the_tree() -> Outcome {
     let input = pattern(4 * 1024 * 1024);
     let (output, taken, _) = run_over_a_heartbeat("leave-escaped", &input, RunSettings::new())?;
     ensure(output.success(), &told(&output))?;
-    ensure(output.stdout == b"left", &told(&output))?;
+    ensure(*output.stdout == b"left", &told(&output))?;
     ensure(taken < Duration::from_secs(40), &format!("took {taken:?}"))?;
     #[cfg(target_os = "linux")]
     until("the run's threads to go", Duration::from_secs(5), || {

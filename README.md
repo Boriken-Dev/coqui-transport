@@ -55,7 +55,7 @@ cargo add coqui-transport
 | Feature | Adds | Needed for | Default |
 | --- | --- | --- | --- |
 | `tokio` | `asynch::{AsyncChannel, AsyncConnector, AsyncListener, StreamChannel}`, `Duplex` as `AsyncRead`/`AsyncWrite`, async TCP, on `tokio` (`io-util`, `net`, `sync`, `time`) | async transports | off |
-| `process` | module `process`; `rustix` on Unix and `win32job` on Windows | spawned child processes | off |
+| `process` | module `process`; `zeroize`, `rustix` on Unix and `win32job` on Windows | spawned child processes | off |
 
 ## Quick start
 

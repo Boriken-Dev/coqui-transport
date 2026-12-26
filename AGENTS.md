@@ -7,7 +7,7 @@ with the source at <https://github.com/Boriken-Dev/coqui-transport>.
 | Feature | Adds | Needed for | Default |
 | --- | --- | --- | --- |
 | `tokio` | `asynch::{AsyncChannel, AsyncConnector, AsyncListener, BoxFuture, StreamChannel, StreamChannelBuilder, StreamChannelParts, StreamChannelSettings}`, `asynch::prelude::StreamChannelSettingsSetters`, `Duplex` as `AsyncRead`/`AsyncWrite`, `AsyncConnector for tcp::Connector`, `AsyncListener for tokio::net::TcpListener`; on `tokio` with `io-util`, `net`, `sync`, `time` | async transports | off |
-| `process` | module `process`: `Launch`, `Exit`, `ErrorOutput`, `ProcessSettings`, `ProcessParts`, `ProcessBuilder`, `Process`, `Control`, `Diagnostics`, `Connector`, `RunSettings`, `RunSettingsSetters`, `Output`, `Limit`; `rustix` (Unix) and `win32job` (Windows) | spawned child processes, programs run to their end | off |
+| `process` | module `process`: `Launch`, `Exit`, `ErrorOutput`, `ProcessSettings`, `ProcessParts`, `ProcessBuilder`, `Process`, `Control`, `Diagnostics`, `Connector`, `RunSettings`, `RunSettingsSetters`, `Output`, `Limit`; `zeroize`, `rustix` (Unix) and `win32job` (Windows) | spawned child processes, programs run to their end | off |
 
 MSRV Rust 1.89. A default build depends on `coqui-builder` (by revision, with its `derive` feature: the settings types' description, fill, setters and builders, and `NonDefault`) and nothing beyond `std`. Version `0.0.0-alpha.0`, not published; the API may change in
 any release before 1.0. The default build compiles for `wasm32-unknown-unknown`; `--features tokio` does not (tokio's `net`).
@@ -419,8 +419,8 @@ impl Process {
                                              // coqui_builder::Describe; Default = the DEFAULT_ constants (stderr_tail 64 KiB)
 impl RunSettings { pub const fn new() -> Self; pub fn non_defaults(&self) -> Vec<NonDefault>; }
 pub trait RunSettingsSetters;                // the setters, for a builder in another crate that holds the settings
-#[non_exhaustive] pub struct Output { pub exit: Exit, pub stdout: Vec<u8>, pub stderr: Vec<u8>, pub stderr_dropped: u64,
-                                      pub stopped: Option<Limit> }          // Clone, Debug, PartialEq, Eq
+#[non_exhaustive] pub struct Output { pub exit: Exit, pub stdout: Zeroizing<Vec<u8>>, pub stderr: Zeroizing<Vec<u8>>,
+                                      pub stderr_dropped: u64, pub stopped: Option<Limit> }   // Clone, PartialEq, Eq; Debug: lengths, no bytes; zeroize's type
 impl Output { pub const fn success(&self) -> bool }                          // no limit reached and code 0
 #[non_exhaustive] pub enum Limit { Time, Stdout }                            // Copy, Eq, Hash
 ```
@@ -434,6 +434,10 @@ size deadlocks; a program that ends or closes its input without reading all of i
 - `stderr_tail`: the newest bytes of standard error kept, the older counted in `stderr_dropped`; it never ends the run.
 - `linger`: once the program has ended, how long what it started has to close the pipes it was given (and so to add output);
   never past `time_limit`.
+
+**Secrets:** `input`, the output and every buffer between are wiped from this process's memory once done with, at a limit and on an
+error too. An owned `Vec` is taken without a copy; of a slice only the copy is wiped. Not wiped: the system's pipe buffers, and a
+`Launch`'s arguments and environment: give a secret as input.
 
 A limit reached is `Ok`, with what had been read. **Check `stopped` or `success()`, not `exit` alone**: a program that ended by
 itself with code 0 may still have had its output cut. The exit of a stopped program is a killed one's (signal 9 on Unix, code 1

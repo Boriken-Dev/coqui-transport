@@ -372,12 +372,14 @@ impl core::fmt::Display for coqui_transport::process::Launch
 pub fn coqui_transport::process::Launch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct coqui_transport::process::Output
 pub coqui_transport::process::Output::exit: coqui_transport::process::Exit
-pub coqui_transport::process::Output::stderr: alloc::vec::Vec<u8>
+pub coqui_transport::process::Output::stderr: zeroize::Zeroizing<alloc::vec::Vec<u8>>
 pub coqui_transport::process::Output::stderr_dropped: u64
-pub coqui_transport::process::Output::stdout: alloc::vec::Vec<u8>
+pub coqui_transport::process::Output::stdout: zeroize::Zeroizing<alloc::vec::Vec<u8>>
 pub coqui_transport::process::Output::stopped: core::option::Option<coqui_transport::process::Limit>
 impl coqui_transport::process::Output
 pub const fn coqui_transport::process::Output::success(&self) -> bool
+impl core::fmt::Debug for coqui_transport::process::Output
+pub fn coqui_transport::process::Output::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct coqui_transport::process::Process
 impl coqui_transport::process::Process
 pub const coqui_transport::process::Process::DEFAULT_MAX_STDOUT: usize

@@ -70,8 +70,8 @@ mod launch;
 mod pipe;
 mod run;
 mod tree;
+mod wiped;
 
-use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -85,10 +85,12 @@ use std::thread;
 use std::time::Instant;
 
 use coqui_builder::{Builder, Describe, Leaf, NonDefault};
+use zeroize::Zeroizing;
 
 pub use self::launch::Launch;
 pub use self::run::{Limit, Output, RunSettings, RunSettingsSetters};
 use self::tree::Poll;
+use self::wiped::Tail;
 use crate::connector::Connector as ConnectorTrait;
 use crate::stream::{Halves, Interrupt, Split};
 use crate::sync::locked;
@@ -510,7 +512,7 @@ impl Diagnostics {
     /// The most recent bytes, at most the `stderr_tail` setting.
     #[must_use]
     pub fn tail(&self) -> Vec<u8> {
-        locked(&self.capture.tail).iter().copied().collect()
+        locked(&self.capture.tail).bytes().to_vec()
     }
 
     /// The most recent bytes as text, invalid UTF-8 replaced.
@@ -541,7 +543,7 @@ impl Diagnostics {
 
 struct Capture {
     limit: usize,
-    tail: Mutex<VecDeque<u8>>,
+    tail: Mutex<Tail>,
     received: AtomicU64,
     ended: AtomicBool,
 }
@@ -559,7 +561,7 @@ impl Capture {
     fn new(limit: usize) -> Self {
         Self {
             limit,
-            tail: Mutex::new(VecDeque::new()),
+            tail: Mutex::new(Tail::new(limit)),
             received: AtomicU64::new(0),
             ended: AtomicBool::new(false),
         }
@@ -567,16 +569,13 @@ impl Capture {
 
     /// Reads standard error to its end, keeping the most recent `limit` bytes.
     fn drain(&self, mut stderr: impl Read) {
-        let mut chunk = [0_u8; 4096];
+        let mut chunk = Zeroizing::new([0_u8; 4096]);
         loop {
-            match stderr.read(&mut chunk) {
+            match stderr.read(chunk.as_mut_slice()) {
                 Ok(0) => break,
                 Ok(read) => {
                     self.received.fetch_add(read as u64, Ordering::SeqCst);
-                    let mut tail = locked(&self.tail);
-                    tail.extend(&chunk[..read]);
-                    let excess = tail.len().saturating_sub(self.limit);
-                    tail.drain(..excess);
+                    locked(&self.tail).push(&chunk[..read]);
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(_) => break,

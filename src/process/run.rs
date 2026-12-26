@@ -2,6 +2,7 @@
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use std::io::{self, Read, Write};
@@ -9,8 +10,10 @@ use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 
 use coqui_builder::{Describe, NonDefault};
+use zeroize::Zeroizing;
 
 use super::pipe::{Stop, Stoppable};
+use super::wiped;
 use super::{ErrorOutput, Exit, Launch, POLL, Process, ProcessSettings};
 use crate::deadline;
 use crate::sync::locked;
@@ -80,22 +83,35 @@ pub enum Limit {
     Stdout,
 }
 
-/// What a [`Process::run`] left.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a [`Process::run`] left. Its bytes may be a secret: they are wiped when it is dropped, and
+/// `Debug` tells their number alone.
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Output {
     /// How the program ended. Of a program a limit stopped, what the system says of one that was
     /// killed: signal 9 on Unix, code 1 on Windows.
     pub exit: Exit,
     /// Standard output, at most [`max_stdout`](RunSettings::max_stdout) bytes of it, the first ones.
-    pub stdout: Vec<u8>,
+    pub stdout: Zeroizing<Vec<u8>>,
     /// The most recent bytes of standard error, at most
     /// [`stderr_tail`](RunSettings::stderr_tail).
-    pub stderr: Vec<u8>,
+    pub stderr: Zeroizing<Vec<u8>>,
     /// The bytes of standard error that came before those in `stderr`.
     pub stderr_dropped: u64,
     /// The limit that stopped the run, if one did.
     pub stopped: Option<Limit>,
+}
+
+impl fmt::Debug for Output {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Output")
+            .field("exit", &self.exit)
+            .field("stdout_bytes", &self.stdout.len())
+            .field("stderr_bytes", &self.stderr.len())
+            .field("stderr_dropped", &self.stderr_dropped)
+            .field("stopped", &self.stopped)
+            .finish()
+    }
 }
 
 impl Output {
@@ -160,7 +176,7 @@ impl Drop for Threads {
 /// Standard output as far as it is kept.
 #[derive(Default)]
 struct Taken {
-    bytes: Mutex<Vec<u8>>,
+    bytes: Mutex<Zeroizing<Vec<u8>>>,
     over: AtomicBool,
 }
 
@@ -168,7 +184,7 @@ impl Taken {
     /// Reads `pipe` to its end, keeping the first `limit` bytes. What follows them is read and
     /// discarded, so the program is not ended by a pipe closed under it before the run ends it.
     fn fill(&self, mut pipe: impl Read, limit: usize) -> io::Result<()> {
-        let mut chunk = alloc::vec![0_u8; 64 * 1024];
+        let mut chunk = Zeroizing::new(alloc::vec![0_u8; 64 * 1024]);
         loop {
             let read = match pipe.read(&mut chunk) {
                 Ok(0) => return Ok(()),
@@ -178,7 +194,7 @@ impl Taken {
             };
             let mut bytes = locked(&self.bytes);
             let room = limit.saturating_sub(bytes.len());
-            bytes.extend_from_slice(&chunk[..read.min(room)]);
+            wiped::append(&mut bytes, &chunk[..read.min(room)]);
             if read > room {
                 self.over.store(true, Ordering::SeqCst);
             }
@@ -226,6 +242,11 @@ impl Process {
     /// Unix the call gives up its ends of the pipes such a process holds; on Windows it waits 5 s
     /// for them, and the thread on a pipe still open then stays until that pipe is closed.
     ///
+    /// **The bytes may be a secret.** `input`, what was read and every buffer between are wiped from
+    /// this process's memory once done with, at a limit and on an error too. An owned `Vec` is taken
+    /// as it is; of a slice only the copy made here is wiped. Not wiped: the system's pipe buffers,
+    /// and the arguments and environment of `launch`, so give a secret as input.
+    ///
     /// The program gets no console window of its own on Windows.
     ///
     /// # Errors
@@ -239,7 +260,7 @@ impl Process {
         settings: RunSettings,
     ) -> io::Result<Output> {
         let until = deadline::after(settings.time_limit);
-        let input = input.into();
+        let input = Zeroizing::new(input.into());
         let (process, stderr) = Self::piped(
             &launch,
             ProcessSettings {
@@ -303,7 +324,7 @@ impl Process {
         let exit = control
             .try_wait()?
             .ok_or_else(|| io::Error::other("the process did not end"))?;
-        let diagnostics = control.diagnostics();
+        let stderr = locked(&control.inner.capture.tail).bytes();
         let stopped = if over() {
             Some(Limit::Stdout)
         } else {
@@ -313,8 +334,8 @@ impl Process {
         Ok(Output {
             exit,
             stdout,
-            stderr: diagnostics.tail(),
-            stderr_dropped: diagnostics.dropped(),
+            stderr,
+            stderr_dropped: control.diagnostics().dropped(),
             stopped,
         })
     }
