@@ -216,7 +216,7 @@ impl Process {
     /// **Nothing it started outlives the call.** Once the program has ended, what it started has the
     /// [`linger`](RunSettings::linger) to close the pipes it was given; then, or at a limit, the
     /// whole tree is ended and collected, whether or not it holds a pipe. The call leaves no thread
-    /// behind.
+    /// behind, but for the one case on Windows named below.
     ///
     /// What the module says of the tree holds here, so a process out of its reach is left running:
     /// on Unix one that left the process group (Linux and Android still end it while the program
