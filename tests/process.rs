@@ -25,6 +25,15 @@ const BEAT: &str = "COQUI_TRANSPORT_TEST_BEAT";
 const NOISE: &str = "COQUI_TRANSPORT_TEST_NOISE";
 const SIZE: &str = "COQUI_TRANSPORT_TEST_SIZE";
 const WAIT: Option<Duration> = Some(Duration::from_secs(20));
+/// Where looking at an ended process collects it, so what a program that ended by itself left
+/// running can no longer be signalled.
+const LOOKING_COLLECTS: bool = cfg!(any(
+    target_os = "cygwin",
+    target_os = "horizon",
+    target_os = "openbsd",
+    target_os = "redox",
+    target_os = "wasi",
+));
 
 fn codec() -> LengthPrefix {
     LengthPrefix::u32_be()
@@ -74,20 +83,22 @@ fn noisy() -> ExitCode {
     echo()
 }
 
-/// Appends a byte to the file named by `BEAT` every 50 ms for ever: its length stops growing when
-/// it is ended.
+/// Appends a byte to the file named by `BEAT` every 50 ms while that file is there, for a minute at
+/// most: its length stops growing when it is ended, and one no test could end still ends.
 fn beat() -> ExitCode {
     let Some(path) = std::env::var_os(BEAT) else {
         return ExitCode::from(7);
     };
-    loop {
-        let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) else {
-            return ExitCode::from(8);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(60) {
+        let Ok(mut file) = OpenOptions::new().append(true).open(&path) else {
+            break;
         };
         let _ = file.write_all(b".");
         drop(file);
         thread::sleep(Duration::from_millis(50));
     }
+    ExitCode::SUCCESS
 }
 
 /// Starts a heartbeat of its own, in its own process group when `escape` (Unix), says it is ready
@@ -223,24 +234,6 @@ fn noisy_run() -> ExitCode {
     }
 }
 
-/// Beats into the file named by `BEAT` while that file is there, for a minute at most, so that one
-/// no test could end still ends.
-fn beat_while_there() -> ExitCode {
-    let Some(path) = std::env::var_os(BEAT) else {
-        return ExitCode::from(7);
-    };
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(60) {
-        let Ok(mut file) = OpenOptions::new().append(true).open(&path) else {
-            break;
-        };
-        let _ = file.write_all(b".");
-        drop(file);
-        thread::sleep(Duration::from_millis(50));
-    }
-    ExitCode::SUCCESS
-}
-
 /// What the process [`leave`] starts has of its parent's standard streams.
 enum Holds {
     Pipes,
@@ -254,7 +247,7 @@ fn leave(holds: &Holds, stay: bool, escape: bool) -> ExitCode {
         return ExitCode::from(9);
     };
     let mut command = std::process::Command::new(program);
-    command.env(ROLE, "beat-while-there");
+    command.env(ROLE, "beat");
     if matches!(holds, Holds::Nothing) {
         command
             .stdin(std::process::Stdio::null())
@@ -311,7 +304,6 @@ fn child(role: &str) -> ExitCode {
         "cat" => cat(),
         "fail" => fail(),
         "noisy-run" => noisy_run(),
-        "beat-while-there" => beat_while_there(),
         "leave-holding" => leave(&Holds::Pipes, false, false),
         "leave-quiet" => leave(&Holds::Nothing, false, false),
         "leave-and-stay" => leave(&Holds::Pipes, true, false),
@@ -347,6 +339,24 @@ fn temp_file(name: &str) -> PathBuf {
     ));
     let _ = fs::remove_file(&path);
     path
+}
+
+/// The file a heartbeat beats into. Dropping this removes it, which ends the heartbeat, so a test
+/// that fails leaves none running.
+struct Beats(PathBuf);
+
+impl Beats {
+    fn new(name: &str) -> Result<Self, String> {
+        let path = temp_file(name);
+        fs::write(&path, b"").map_err(io)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Beats {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 fn length(path: &Path) -> u64 {
@@ -498,11 +508,12 @@ fn standard_error_settings() -> Outcome {
 /// Ending the process ends what it started, too.
 fn kill_ends_the_tree() -> Outcome {
     for role in ["tree", "tree-escape"] {
-        if role == "tree-escape" && !cfg!(unix) {
+        // Only Linux and Android end a descendant that left the group.
+        if role == "tree-escape" && !cfg!(any(target_os = "linux", target_os = "android")) {
             continue;
         }
-        let beats = temp_file(role);
-        let process = Process::start(me(role).env(BEAT, &beats)).map_err(io)?;
+        let beats = Beats::new(role)?;
+        let process = Process::start(me(role).env(BEAT, &beats.0)).map_err(io)?;
         let control = process.control();
         let channel = channel_over(process)?;
         let ready = channel.receive(WAIT).map_err(failure)?;
@@ -511,15 +522,14 @@ fn kill_ends_the_tree() -> Outcome {
             "the child did not say it is ready",
         )?;
         until("the grandchild to beat", Duration::from_secs(10), || {
-            length(&beats) > 3
+            length(&beats.0) > 3
         })?;
         control.kill().map_err(io)?;
         control.kill().map_err(io)?;
         thread::sleep(Duration::from_millis(300));
-        let stopped = length(&beats);
+        let stopped = length(&beats.0);
         thread::sleep(Duration::from_millis(600));
-        let after = length(&beats);
-        let _ = fs::remove_file(&beats);
+        let after = length(&beats.0);
         // What the channel makes of it: the stream ended with the process.
         let seen = channel.receive(WAIT);
         ensure(
@@ -536,19 +546,18 @@ fn kill_ends_the_tree() -> Outcome {
 
 /// Dropping every handle, with no call to end anything, ends the tree.
 fn dropping_the_last_handle_ends_the_tree() -> Outcome {
-    let beats = temp_file("drop");
-    let process = Process::start(me("tree").env(BEAT, &beats)).map_err(io)?;
+    let beats = Beats::new("drop")?;
+    let process = Process::start(me("tree").env(BEAT, &beats.0)).map_err(io)?;
     let channel = channel_over(process)?;
     channel.receive(WAIT).map_err(failure)?;
     until("the grandchild to beat", Duration::from_secs(10), || {
-        length(&beats) > 3
+        length(&beats.0) > 3
     })?;
     drop(channel);
     thread::sleep(Duration::from_millis(400));
-    let stopped = length(&beats);
+    let stopped = length(&beats.0);
     thread::sleep(Duration::from_millis(600));
-    let after = length(&beats);
-    let _ = fs::remove_file(&beats);
+    let after = length(&beats.0);
     ensure(after == stopped, "the grandchild outlived the last handle")
 }
 
@@ -976,18 +985,15 @@ fn run_over_a_heartbeat(
     input: &[u8],
     settings: RunSettings,
 ) -> Result<(Output, Duration, bool), String> {
-    let beats = temp_file(role);
-    fs::write(&beats, b"").map_err(io)?;
+    let beats = Beats::new(role)?;
     let start = Instant::now();
-    let output = Process::run(me(role).env(BEAT, &beats), input, settings).map_err(io);
+    let output = Process::run(me(role).env(BEAT, &beats.0), input, settings).map_err(io)?;
     let taken = start.elapsed();
     thread::sleep(Duration::from_millis(500));
-    let stopped = length(&beats);
+    let stopped = length(&beats.0);
     thread::sleep(Duration::from_millis(1500));
-    let after = length(&beats);
-    // What is still there ends once its file is gone.
-    let _ = fs::remove_file(&beats);
-    Ok((output?, taken, after != stopped))
+    let after = length(&beats.0);
+    Ok((output, taken, after != stopped))
 }
 
 /// What a program leaves running is ended with the run, whether it holds the pipes (and so, unread,
@@ -1002,7 +1008,10 @@ fn a_run_leaves_nothing_running() -> Outcome {
             taken < Duration::from_secs(40),
             &format!("{role} took {taken:?}"),
         )?;
-        ensure(!beating, &format!("{role}: still beating after the run"))?;
+        ensure(
+            LOOKING_COLLECTS || !beating,
+            &format!("{role}: still beating after the run"),
+        )?;
     }
     let time = limits(|s| s.time_limit = Duration::from_secs(8));
     let (output, _, beating) = run_over_a_heartbeat("leave-and-stay", b"", time)?;
@@ -1037,7 +1046,7 @@ fn a_run_waits_for_its_pipes_within_bounds() -> Outcome {
         taken < Duration::from_secs(40),
         &format!("the linger outlasted the time limit: {taken:?}"),
     )?;
-    ensure(!beating, "still beating after the run")
+    ensure(LOOKING_COLLECTS || !beating, "still beating after the run")
 }
 
 /// A process that left the group and lost its parent is out of reach on Unix: the run returns all
