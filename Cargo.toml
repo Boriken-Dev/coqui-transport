@@ -35,8 +35,9 @@ coqui-builder = { git = "https://github.com/Boriken-Dev/coqui-builder", rev = "8
 tokio = { version = "1", default-features = false, features = ["io-util", "net", "sync", "time"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
-# Signalling a process group and reading a child's exit without collecting it, which std does not offer.
-rustix = { version = "1", default-features = false, features = ["std", "process"], optional = true }
+# Signalling a process group, reading a child's exit without collecting it, and pipe reads that can be given up, which
+# std does not offer.
+rustix = { version = "1", default-features = false, features = ["std", "process", "event"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # A job object that ends every process in it when its handle closes.

@@ -321,6 +321,9 @@ pub mod coqui_transport::process
 pub coqui_transport::process::ErrorOutput::Capture
 pub coqui_transport::process::ErrorOutput::Discard
 pub coqui_transport::process::ErrorOutput::Inherit
+#[non_exhaustive] pub enum coqui_transport::process::Limit
+pub coqui_transport::process::Limit::Stdout
+pub coqui_transport::process::Limit::Time
 pub struct coqui_transport::process::Connector
 impl coqui_transport::process::Connector
 pub const fn coqui_transport::process::Connector::launch(&self) -> &coqui_transport::process::Launch
@@ -367,7 +370,20 @@ impl core::fmt::Debug for coqui_transport::process::Launch
 pub fn coqui_transport::process::Launch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for coqui_transport::process::Launch
 pub fn coqui_transport::process::Launch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct coqui_transport::process::Output
+pub coqui_transport::process::Output::exit: coqui_transport::process::Exit
+pub coqui_transport::process::Output::stderr: alloc::vec::Vec<u8>
+pub coqui_transport::process::Output::stderr_dropped: u64
+pub coqui_transport::process::Output::stdout: alloc::vec::Vec<u8>
+pub coqui_transport::process::Output::stopped: core::option::Option<coqui_transport::process::Limit>
+impl coqui_transport::process::Output
+pub const fn coqui_transport::process::Output::success(&self) -> bool
 pub struct coqui_transport::process::Process
+impl coqui_transport::process::Process
+pub const coqui_transport::process::Process::DEFAULT_MAX_STDOUT: usize
+pub const coqui_transport::process::Process::DEFAULT_RUN_LINGER: core::time::Duration
+pub const coqui_transport::process::Process::DEFAULT_TIME_LIMIT: core::time::Duration
+pub fn coqui_transport::process::Process::run(coqui_transport::process::Launch, impl core::convert::Into<alloc::vec::Vec<u8>>, coqui_transport::process::RunSettings) -> core::io::error::Result<coqui_transport::process::Output>
 impl coqui_transport::process::Process
 pub const coqui_transport::process::Process::DEFAULT_STDERR_TAIL: usize
 impl coqui_transport::process::Process
@@ -404,10 +420,25 @@ pub const fn coqui_transport::process::ProcessSettings::new() -> Self
 pub fn coqui_transport::process::ProcessSettings::non_defaults(&self) -> alloc::vec::Vec<coqui_builder::non_default::NonDefault>
 impl core::default::Default for coqui_transport::process::ProcessSettings
 pub fn coqui_transport::process::ProcessSettings::default() -> Self
+#[non_exhaustive] pub struct coqui_transport::process::RunSettings
+pub coqui_transport::process::RunSettings::linger: core::time::Duration
+pub coqui_transport::process::RunSettings::max_stdout: usize
+pub coqui_transport::process::RunSettings::stderr_tail: usize
+pub coqui_transport::process::RunSettings::time_limit: core::time::Duration
+impl coqui_transport::process::RunSettings
+pub const fn coqui_transport::process::RunSettings::new() -> Self
+pub fn coqui_transport::process::RunSettings::non_defaults(&self) -> alloc::vec::Vec<coqui_builder::non_default::NonDefault>
+impl core::default::Default for coqui_transport::process::RunSettings
+pub fn coqui_transport::process::RunSettings::default() -> Self
 pub trait coqui_transport::process::ProcessSettingsSetters: coqui_builder::builder::Holds<coqui_transport::process::ProcessSettings> + core::marker::Sized
 pub fn coqui_transport::process::ProcessSettingsSetters::console(self, bool) -> Self
 pub fn coqui_transport::process::ProcessSettingsSetters::stderr(self, impl core::convert::Into<coqui_transport::process::ErrorOutput>) -> Self
 pub fn coqui_transport::process::ProcessSettingsSetters::stderr_tail(self, usize) -> Self
+pub trait coqui_transport::process::RunSettingsSetters: coqui_builder::builder::Holds<coqui_transport::process::RunSettings> + core::marker::Sized
+pub fn coqui_transport::process::RunSettingsSetters::linger(self, impl core::convert::Into<core::time::Duration>) -> Self
+pub fn coqui_transport::process::RunSettingsSetters::max_stdout(self, usize) -> Self
+pub fn coqui_transport::process::RunSettingsSetters::stderr_tail(self, usize) -> Self
+pub fn coqui_transport::process::RunSettingsSetters::time_limit(self, impl core::convert::Into<core::time::Duration>) -> Self
 pub mod coqui_transport::stdio
 pub fn coqui_transport::stdio::current() -> coqui_transport::Duplex<std::io::stdio::Stdin, std::io::stdio::Stdout>
 pub mod coqui_transport::tcp

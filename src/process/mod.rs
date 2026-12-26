@@ -22,6 +22,27 @@
 //! # Ok(()) }
 //! ```
 //!
+//! **To its end.** [`Process::run`] runs a program that is given its input at once and answers with
+//! its output, within a time limit and a bound on what is kept ([`RunSettings`]); unlike
+//! [`std::process::Command::output`] it neither waits for ever nor reads without bound, and it
+//! leaves nothing of the tree running:
+//!
+//! ```no_run
+//! use coqui_transport::process::{Launch, Process, RunSettings};
+//!
+//! # fn main() -> std::io::Result<()> {
+//! # let picture: Vec<u8> = Vec::new();
+//! let mut limits = RunSettings::new();
+//! limits.time_limit = std::time::Duration::from_secs(300);
+//! let output = Process::run(Launch::new("some-converter").arg("-"), picture, limits)?;
+//! match output.stopped {
+//!     None if output.exit.success() => { /* output.stdout is whole */ }
+//!     None => { /* it failed: output.exit, output.stderr */ }
+//!     Some(limit) => { /* cut short: output holds what had been read */ let _ = limit; }
+//! }
+//! # Ok(()) }
+//! ```
+//!
 //! **The whole tree.** On Windows the child and everything it starts are in a job object of their
 //! own; on Unix the child leads a process group, and on Linux and Android [`Control::kill`] also
 //! ends every descendant that left the group or session. [`Control::kill`] ends them all, and so
@@ -46,6 +67,8 @@
 //! output. [`ErrorOutput`] says whether it is captured (the default), inherited or discarded.
 
 mod launch;
+mod pipe;
+mod run;
 mod tree;
 
 use alloc::collections::VecDeque;
@@ -56,7 +79,7 @@ use core::fmt;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use core::time::Duration;
 use std::io::{self, Read};
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::Instant;
@@ -64,6 +87,7 @@ use std::time::Instant;
 use coqui_builder::{Builder, Describe, Leaf, NonDefault};
 
 pub use self::launch::Launch;
+pub use self::run::{Limit, Output, RunSettings, RunSettingsSetters};
 use self::tree::Poll;
 use crate::connector::Connector as ConnectorTrait;
 use crate::stream::{Halves, Interrupt, Split};
@@ -213,6 +237,22 @@ impl Process {
     }
 
     fn spawn(launch: &Launch, settings: ProcessSettings) -> io::Result<Self> {
+        let (process, stderr) = Self::piped(launch, settings)?;
+        if let Some(stderr) = stderr {
+            let draining = Arc::clone(&process.control.inner.capture);
+            // A failure here drops the process, which ends it.
+            thread::Builder::new()
+                .name("coqui-transport stderr".into())
+                .spawn(move || draining.drain(stderr))?;
+        }
+        Ok(process)
+    }
+
+    /// Starts `launch` with its pipes, leaving a captured standard error for the caller to drain.
+    fn piped(
+        launch: &Launch,
+        settings: ProcessSettings,
+    ) -> io::Result<(Self, Option<ChildStderr>)> {
         let mut command = launch.command();
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
         command.stderr(match settings.stderr {
@@ -244,22 +284,11 @@ impl Process {
             return Err(io::Error::other("the process's pipes were not opened"));
         };
         let capture = Arc::new(Capture::new(settings.stderr_tail));
-        match stderr {
-            Some(stderr) => {
-                let draining = Arc::clone(&capture);
-                let started = thread::Builder::new()
-                    .name("coqui-transport stderr".into())
-                    .spawn(move || draining.drain(stderr));
-                if let Err(error) = started {
-                    tree::end(&tree, &child);
-                    abandon(&mut child);
-                    return Err(error);
-                }
-            }
-            None => capture.ended.store(true, Ordering::SeqCst),
+        if stderr.is_none() {
+            capture.ended.store(true, Ordering::SeqCst);
         }
         let id = child.id();
-        Ok(Self {
+        let process = Self {
             control: Control {
                 inner: Arc::new(Inner {
                     id,
@@ -273,7 +302,8 @@ impl Process {
             },
             stdin,
             stdout,
-        })
+        };
+        Ok((process, stderr))
     }
 
     /// The operating system's id of the process.

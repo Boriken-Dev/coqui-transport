@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use coqui_transport::frame::LengthPrefix;
 use coqui_transport::process::{
-    Connector, ErrorOutput, Launch, Process, ProcessBuilder, ProcessSettings,
+    Connector, ErrorOutput, Launch, Limit, Output, Process, ProcessBuilder, ProcessSettings,
+    RunSettings,
 };
 use coqui_transport::{
     Channel, Connector as _, Failure, StreamChannel, StreamChannelBuilder, stdio,
@@ -22,6 +23,7 @@ use coqui_transport::{
 const ROLE: &str = "COQUI_TRANSPORT_TEST_ROLE";
 const BEAT: &str = "COQUI_TRANSPORT_TEST_BEAT";
 const NOISE: &str = "COQUI_TRANSPORT_TEST_NOISE";
+const SIZE: &str = "COQUI_TRANSPORT_TEST_SIZE";
 const WAIT: Option<Duration> = Some(Duration::from_secs(20));
 
 fn codec() -> LengthPrefix {
@@ -157,8 +159,165 @@ fn report() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The bytes a child writes to standard output and a parent expects: every value, in order.
+fn pattern(bytes: usize) -> Vec<u8> {
+    (0..bytes).map(|at| (at % 256) as u8).collect()
+}
+
+fn put(bytes: &[u8]) -> bool {
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_all(bytes)
+        .and_then(|()| stdout.flush())
+        .is_ok()
+}
+
+/// Writes `SIZE` bytes to standard output, then ends, or stays when `stay`.
+fn emit(stay: bool) -> ExitCode {
+    let bytes = std::env::var(SIZE).ok().and_then(|n| n.parse().ok());
+    if !put(&pattern(bytes.unwrap_or(0))) {
+        return ExitCode::from(6);
+    }
+    if stay { idle() } else { ExitCode::SUCCESS }
+}
+
+/// Writes to standard output for ever, as fast as it is taken or a little at a time.
+fn flood(pause: Duration) -> ExitCode {
+    let block = if pause.is_zero() {
+        pattern(64 * 1024)
+    } else {
+        vec![b'.']
+    };
+    while put(&block) {
+        thread::sleep(pause);
+    }
+    ExitCode::from(6)
+}
+
+/// Copies standard input to standard output until it ends.
+fn cat() -> ExitCode {
+    let mut stdout = std::io::stdout().lock();
+    match std::io::copy(&mut std::io::stdin().lock(), &mut stdout).and_then(|_| stdout.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::from(6),
+    }
+}
+
+/// Fails, saying why on standard error.
+fn fail() -> ExitCode {
+    let _ = std::io::stderr().write_all(b"it broke\n");
+    ExitCode::from(3)
+}
+
+/// Writes `NOISE` bytes and a last line to standard error, then answers on standard output.
+fn noisy_run() -> ExitCode {
+    let bytes = std::env::var(NOISE).ok().and_then(|n| n.parse().ok());
+    let mut stderr = std::io::stderr();
+    let wrote = stderr
+        .write_all(&vec![b'x'; bytes.unwrap_or(0)])
+        .and_then(|()| stderr.write_all(b"\nthe last line\n"));
+    if wrote.is_ok() && put(b"done") {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(6)
+    }
+}
+
+/// Beats into the file named by `BEAT` while that file is there, for a minute at most, so that one
+/// no test could end still ends.
+fn beat_while_there() -> ExitCode {
+    let Some(path) = std::env::var_os(BEAT) else {
+        return ExitCode::from(7);
+    };
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(60) {
+        let Ok(mut file) = OpenOptions::new().append(true).open(&path) else {
+            break;
+        };
+        let _ = file.write_all(b".");
+        drop(file);
+        thread::sleep(Duration::from_millis(50));
+    }
+    ExitCode::SUCCESS
+}
+
+/// What the process [`leave`] starts has of its parent's standard streams.
+enum Holds {
+    Pipes,
+    Nothing,
+}
+
+/// Starts a heartbeat, waits until it beats, answers, and ends or stays. The heartbeat gets this
+/// process's pipes or none, and on Unix a process group of its own when `escape`.
+fn leave(holds: &Holds, stay: bool, escape: bool) -> ExitCode {
+    let (Ok(program), Some(beats)) = (std::env::current_exe(), std::env::var_os(BEAT)) else {
+        return ExitCode::from(9);
+    };
+    let mut command = std::process::Command::new(program);
+    command.env(ROLE, "beat-while-there");
+    if matches!(holds, Holds::Nothing) {
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+    }
+    #[cfg(unix)]
+    if escape {
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    }
+    #[cfg(not(unix))]
+    let _ = escape;
+    if command.spawn().is_err() {
+        return ExitCode::from(10);
+    }
+    let beating = until("a beat", Duration::from_secs(30), || {
+        length(Path::new(&beats)) > 1
+    });
+    if beating.is_err() || !put(b"left") {
+        return ExitCode::from(11);
+    }
+    if stay { idle() } else { ExitCode::SUCCESS }
+}
+
+/// Starts a process that keeps this one's standard output, writes to it later and ends.
+fn leave_a_late_writer() -> ExitCode {
+    let Ok(program) = std::env::current_exe() else {
+        return ExitCode::from(9);
+    };
+    match std::process::Command::new(program)
+        .env(ROLE, "late")
+        .spawn()
+    {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::from(10),
+    }
+}
+
+fn late() -> ExitCode {
+    thread::sleep(Duration::from_millis(500));
+    if put(b"late") {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(6)
+    }
+}
+
 fn child(role: &str) -> ExitCode {
     match role {
+        "emit" => emit(false),
+        "emit-and-stay" => emit(true),
+        "flood" => flood(Duration::ZERO),
+        "drip" => flood(Duration::from_millis(20)),
+        "cat" => cat(),
+        "fail" => fail(),
+        "noisy-run" => noisy_run(),
+        "beat-while-there" => beat_while_there(),
+        "leave-holding" => leave(&Holds::Pipes, false, false),
+        "leave-quiet" => leave(&Holds::Nothing, false, false),
+        "leave-and-stay" => leave(&Holds::Pipes, true, false),
+        "leave-escaped" => leave(&Holds::Pipes, false, true),
+        "leave-late-writer" => leave_a_late_writer(),
+        "late" => late(),
         "echo" => echo(),
         "noisy" => noisy(),
         "beat" => beat(),
@@ -641,6 +800,267 @@ fn handles_and_text() -> Outcome {
     )
 }
 
+// ---- running to the end --------------------------------------------------------------------
+
+fn limits(set: impl FnOnce(&mut RunSettings)) -> RunSettings {
+    let mut settings = RunSettings::new();
+    set(&mut settings);
+    settings
+}
+
+fn run(role: &str, size: usize, input: &[u8], settings: RunSettings) -> Result<Output, String> {
+    Process::run(me(role).env(SIZE, size.to_string()), input, settings).map_err(io)
+}
+
+/// What came of a run, without its bytes.
+fn told(output: &Output) -> String {
+    format!(
+        "{} stopped by {:?}, {} bytes out, stderr {:?}",
+        output.exit,
+        output.stopped,
+        output.stdout.len(),
+        String::from_utf8_lossy(&output.stderr),
+    )
+}
+
+/// More than any pipe holds comes out whole and unchanged.
+fn a_run_takes_all_the_output() -> Outcome {
+    let bytes = 4 * 1024 * 1024 + 3;
+    let output = run("emit", bytes, b"", RunSettings::new())?;
+    ensure(output.success(), &told(&output))?;
+    ensure(output.stdout == pattern(bytes), "the output changed")?;
+    ensure(
+        output.stderr.is_empty() && output.stderr_dropped == 0,
+        &told(&output),
+    )
+}
+
+/// The output limit exactly met is no limit reached; one byte more is, whether the program then
+/// ends or stays.
+fn a_run_keeps_output_up_to_its_limit() -> Outcome {
+    for limit in [0, 1, 100_000] {
+        let kept = limits(|s| s.max_stdout = limit);
+        let output = run("emit", limit, b"", kept)?;
+        ensure(output.success(), &told(&output))?;
+        ensure(output.stdout == pattern(limit), "the output changed")?;
+
+        for role in ["emit", "emit-and-stay"] {
+            let start = Instant::now();
+            let output = run(role, limit + 1, b"", kept)?;
+            ensure(
+                output.stopped == Some(Limit::Stdout) && !output.success(),
+                &format!("{role} at {limit}: {}", told(&output)),
+            )?;
+            ensure(output.stdout == pattern(limit), "not the first bytes")?;
+            ensure(
+                start.elapsed() < Duration::from_secs(40),
+                "the run did not end at once",
+            )?;
+        }
+    }
+    // A program that stays after writing exactly the limit is stopped by the time.
+    let kept = limits(|s| {
+        s.max_stdout = 100_000;
+        s.time_limit = Duration::from_secs(8);
+    });
+    let output = run("emit-and-stay", 100_000, b"", kept)?;
+    ensure(output.stopped == Some(Limit::Time), &told(&output))?;
+    ensure(output.stdout == pattern(100_000), "the output was lost")?;
+
+    let start = Instant::now();
+    let output = run("flood", 0, b"", limits(|s| s.max_stdout = 1024 * 1024))?;
+    ensure(output.stopped == Some(Limit::Stdout), &told(&output))?;
+    ensure(output.stdout.len() == 1024 * 1024, &told(&output))?;
+    ensure(
+        start.elapsed() < Duration::from_secs(40),
+        "an endless writer was not ended",
+    )
+}
+
+/// The time limit ends a program that sleeps and one that keeps writing, with what was read.
+fn a_run_ends_at_its_time_limit() -> Outcome {
+    for (role, time) in [("idle", 1), ("drip", 8)] {
+        let time = Duration::from_secs(time);
+        let start = Instant::now();
+        let output = run(role, 0, b"", limits(|s| s.time_limit = time))?;
+        let taken = start.elapsed();
+        ensure(
+            output.stopped == Some(Limit::Time) && !output.success(),
+            &told(&output),
+        )?;
+        ensure(
+            taken >= time && taken < time + Duration::from_secs(30),
+            &format!("{role} took {taken:?}"),
+        )?;
+        ensure(
+            output.stdout.is_empty() == (role == "idle"),
+            &format!("{role}: {}", told(&output)),
+        )?;
+        #[cfg(unix)]
+        ensure(output.exit.signal == Some(9), &told(&output))?;
+    }
+    Ok(())
+}
+
+/// Input of any size reaches a program that echoes it, and one that never reads it holds nothing up.
+fn a_run_gives_its_input() -> Outcome {
+    let input = pattern(8 * 1024 * 1024 + 5);
+    let output = run("cat", 0, &input, RunSettings::new())?;
+    ensure(output.success(), &told(&output))?;
+    ensure(output.stdout == input, "the input came back changed")?;
+
+    let output = run("cat", 0, b"", RunSettings::new())?;
+    ensure(output.success() && output.stdout.is_empty(), &told(&output))?;
+
+    // It ends without reading, having written more than a pipe holds.
+    let output = run("emit", 1024 * 1024, &input, RunSettings::new())?;
+    ensure(output.success(), &told(&output))?;
+    ensure(output.stdout.len() == 1024 * 1024, &told(&output))?;
+
+    let output = run("exit7", 0, &input, RunSettings::new())?;
+    ensure(
+        output.stopped.is_none() && output.exit.code == Some(7) && !output.success(),
+        &told(&output),
+    )?;
+
+    // It neither reads nor ends.
+    let time = limits(|s| s.time_limit = Duration::from_secs(1));
+    let output = run("idle", 0, &input, time)?;
+    ensure(output.stopped == Some(Limit::Time), &told(&output))
+}
+
+/// Standard error is told with the exit code, keeps its newest bytes and never ends the run.
+fn a_run_tells_standard_error() -> Outcome {
+    let output = run("fail", 0, b"", RunSettings::new())?;
+    ensure(
+        output.exit.code == Some(3) && output.stopped.is_none() && !output.success(),
+        &told(&output),
+    )?;
+    ensure(output.stderr == b"it broke\n", &told(&output))?;
+
+    let launch = me("noisy-run").env(NOISE, "1048576");
+    let settings = limits(|s| {
+        s.stderr_tail = 4096;
+        s.max_stdout = 4;
+    });
+    let output = Process::run(launch, b"", settings).map_err(io)?;
+    ensure(output.success(), &told(&output))?;
+    ensure(output.stdout == b"done", &told(&output))?;
+    let written = 1_048_576 + "\nthe last line\n".len() as u64;
+    ensure(output.stderr.len() == 4096, "the tail is not its bound")?;
+    ensure(
+        output.stderr_dropped == written - 4096,
+        "dropped does not add up",
+    )?;
+    ensure(
+        output.stderr.ends_with(b"\nthe last line\n"),
+        "the tail is not the newest bytes",
+    )
+}
+
+fn a_run_of_a_missing_program_is_an_error() -> Outcome {
+    let launch = Launch::new("coqui-transport-no-such-program");
+    let error = Process::run(launch, b"input", RunSettings::new())
+        .map(|_| ())
+        .unwrap_err();
+    ensure(
+        error.kind() == std::io::ErrorKind::NotFound,
+        &format!("{error:?}"),
+    )
+}
+
+/// Runs a role that starts a heartbeat and tells the run's answer, how long it took and whether
+/// the heartbeat was still beating afterwards.
+fn run_over_a_heartbeat(
+    role: &str,
+    input: &[u8],
+    settings: RunSettings,
+) -> Result<(Output, Duration, bool), String> {
+    let beats = temp_file(role);
+    fs::write(&beats, b"").map_err(io)?;
+    let start = Instant::now();
+    let output = Process::run(me(role).env(BEAT, &beats), input, settings).map_err(io);
+    let taken = start.elapsed();
+    thread::sleep(Duration::from_millis(500));
+    let stopped = length(&beats);
+    thread::sleep(Duration::from_millis(1500));
+    let after = length(&beats);
+    // What is still there ends once its file is gone.
+    let _ = fs::remove_file(&beats);
+    Ok((output?, taken, after != stopped))
+}
+
+/// What a program leaves running is ended with the run, whether it holds the pipes (and so, unread,
+/// the input) or not, and whether the program ended by itself or at the time limit.
+fn a_run_leaves_nothing_running() -> Outcome {
+    let input = pattern(4 * 1024 * 1024);
+    for role in ["leave-holding", "leave-quiet"] {
+        let (output, taken, beating) = run_over_a_heartbeat(role, &input, RunSettings::new())?;
+        ensure(output.success(), &format!("{role}: {}", told(&output)))?;
+        ensure(output.stdout == b"left", &told(&output))?;
+        ensure(
+            taken < Duration::from_secs(40),
+            &format!("{role} took {taken:?}"),
+        )?;
+        ensure(!beating, &format!("{role}: still beating after the run"))?;
+    }
+    let time = limits(|s| s.time_limit = Duration::from_secs(8));
+    let (output, _, beating) = run_over_a_heartbeat("leave-and-stay", b"", time)?;
+    ensure(output.stopped == Some(Limit::Time), &told(&output))?;
+    ensure(output.stdout == b"left", &told(&output))?;
+    ensure(!beating, "still beating after the time limit")
+}
+
+/// The pipes are waited for after the program has ended, as long as the linger and no longer than
+/// the time limit.
+fn a_run_waits_for_its_pipes_within_bounds() -> Outcome {
+    let patient = limits(|s| s.linger = Duration::from_secs(50));
+    let start = Instant::now();
+    let output = run("leave-late-writer", 0, b"", patient)?;
+    ensure(output.success(), &told(&output))?;
+    ensure(
+        output.stdout == b"late",
+        "the late writer was not waited for",
+    )?;
+    ensure(
+        start.elapsed() < Duration::from_secs(40),
+        "the pipes' end was not seen",
+    )?;
+
+    let bounded = limits(|s| {
+        s.linger = Duration::from_secs(600);
+        s.time_limit = Duration::from_secs(8);
+    });
+    let (output, taken, beating) = run_over_a_heartbeat("leave-holding", b"", bounded)?;
+    ensure(output.success(), &told(&output))?;
+    ensure(
+        taken < Duration::from_secs(40),
+        &format!("the linger outlasted the time limit: {taken:?}"),
+    )?;
+    ensure(!beating, "still beating after the run")
+}
+
+/// A process that left the group and lost its parent is out of reach on Unix: the run returns all
+/// the same, and no thread stays on the pipes it holds.
+#[cfg(unix)]
+fn a_run_gives_up_on_a_process_out_of_the_tree() -> Outcome {
+    let input = pattern(4 * 1024 * 1024);
+    let (output, taken, _) = run_over_a_heartbeat("leave-escaped", &input, RunSettings::new())?;
+    ensure(output.success(), &told(&output))?;
+    ensure(output.stdout == b"left", &told(&output))?;
+    ensure(taken < Duration::from_secs(40), &format!("took {taken:?}"))?;
+    #[cfg(target_os = "linux")]
+    until("the run's threads to go", Duration::from_secs(5), || {
+        fs::read_dir("/proc/self/task").is_ok_and(|tasks| {
+            tasks.flatten().all(|task| {
+                fs::read_to_string(task.path().join("comm"))
+                    .map_or(true, |name| !name.starts_with("coqui-transport"))
+            })
+        })
+    })?;
+    Ok(())
+}
+
 fn main() -> ExitCode {
     if let Ok(role) = std::env::var(ROLE) {
         return child(&role);
@@ -676,6 +1096,28 @@ fn main() -> ExitCode {
             the_connector_starts_processes,
         ),
         ("handles_and_text", handles_and_text),
+        ("a_run_takes_all_the_output", a_run_takes_all_the_output),
+        (
+            "a_run_keeps_output_up_to_its_limit",
+            a_run_keeps_output_up_to_its_limit,
+        ),
+        ("a_run_ends_at_its_time_limit", a_run_ends_at_its_time_limit),
+        ("a_run_gives_its_input", a_run_gives_its_input),
+        ("a_run_tells_standard_error", a_run_tells_standard_error),
+        (
+            "a_run_of_a_missing_program_is_an_error",
+            a_run_of_a_missing_program_is_an_error,
+        ),
+        ("a_run_leaves_nothing_running", a_run_leaves_nothing_running),
+        (
+            "a_run_waits_for_its_pipes_within_bounds",
+            a_run_waits_for_its_pipes_within_bounds,
+        ),
+        #[cfg(unix)]
+        (
+            "a_run_gives_up_on_a_process_out_of_the_tree",
+            a_run_gives_up_on_a_process_out_of_the_tree,
+        ),
     ];
     let filters: Vec<String> = std::env::args()
         .skip(1)

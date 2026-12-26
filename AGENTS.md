@@ -7,7 +7,7 @@ with the source at <https://github.com/Boriken-Dev/coqui-transport>.
 | Feature | Adds | Needed for | Default |
 | --- | --- | --- | --- |
 | `tokio` | `asynch::{AsyncChannel, AsyncConnector, AsyncListener, BoxFuture, StreamChannel, StreamChannelBuilder, StreamChannelParts, StreamChannelSettings}`, `asynch::prelude::StreamChannelSettingsSetters`, `Duplex` as `AsyncRead`/`AsyncWrite`, `AsyncConnector for tcp::Connector`, `AsyncListener for tokio::net::TcpListener`; on `tokio` with `io-util`, `net`, `sync`, `time` | async transports | off |
-| `process` | module `process`: `Launch`, `Exit`, `ErrorOutput`, `ProcessSettings`, `ProcessParts`, `ProcessBuilder`, `Process`, `Control`, `Diagnostics`, `Connector`; `rustix` (Unix) and `win32job` (Windows) | spawned child processes | off |
+| `process` | module `process`: `Launch`, `Exit`, `ErrorOutput`, `ProcessSettings`, `ProcessParts`, `ProcessBuilder`, `Process`, `Control`, `Diagnostics`, `Connector`, `RunSettings`, `RunSettingsSetters`, `Output`, `Limit`; `rustix` (Unix) and `win32job` (Windows) | spawned child processes, programs run to their end | off |
 
 MSRV Rust 1.89. A default build depends on `coqui-builder` (by revision, with its `derive` feature: the settings types' description, fill, setters and builders, and `NonDefault`) and nothing beyond `std`. Version `0.0.0-alpha.0`, not published; the API may change in
 any release before 1.0. The default build compiles for `wasm32-unknown-unknown`; `--features tokio` does not (tokio's `net`).
@@ -16,8 +16,9 @@ Imports: the root holds `Channel`, `Datagrams`, `Delivery`, `Failure`, `Capabili
 `Duplex`, `Halves`, `Interrupt`, `Split`, `StreamChannel`, `StreamChannelBuilder`, `StreamChannelParts`, `StreamChannelSettings`. Public modules: `prelude`, `frame` (with `frame::versioned`), `memory`, `mux`, `stdio`,
 `tcp`, `asynch` (feature `tokio`), `process` (feature `process`).
 
-No `unsafe` code (`#![forbid(unsafe_code)]`). No process-wide state. The library prints nothing and starts no runtime; the only
-threads it starts are a `StreamChannel`'s two.
+No `unsafe` code (`#![forbid(unsafe_code)]`). No process-wide state. The library prints nothing and starts no runtime. Its
+threads: a `StreamChannel`'s two, a `Mux`'s two, a captured standard error's one, a `process::Connector`'s one per start and
+the up to three of a `Process::run`, gone when it returns.
 
 ## Channels (crate root)
 
@@ -404,6 +405,44 @@ pub struct Connector;                       // Clone, Debug, must_use
 impl Connector { pub fn new(launch: Launch) -> Self;  pub const fn settings(self, s: ProcessSettings) -> Self;  pub const fn launch(&self) -> &Launch; }
 impl coqui_transport::Connector for process::Connector { type Connection = Process; type Error = io::Error; }
 ```
+
+### A program run to its end
+
+```rust
+impl Process {
+    pub const DEFAULT_TIME_LIMIT: Duration;    // 60 s
+    pub const DEFAULT_MAX_STDOUT: usize;       // 16 MiB
+    pub const DEFAULT_RUN_LINGER: Duration;    // 500 ms
+    pub fn run(launch: Launch, input: impl Into<Vec<u8>>, settings: RunSettings) -> io::Result<Output>;   // blocks
+}
+#[non_exhaustive] pub struct RunSettings { pub time_limit: Duration, pub max_stdout: usize, pub stderr_tail: usize, pub linger: Duration }
+                                             // coqui_builder::Describe; Default = the DEFAULT_ constants (stderr_tail 64 KiB)
+impl RunSettings { pub const fn new() -> Self; pub fn non_defaults(&self) -> Vec<NonDefault>; }
+pub trait RunSettingsSetters;                // the setters, for a builder in another crate that holds the settings
+#[non_exhaustive] pub struct Output { pub exit: Exit, pub stdout: Vec<u8>, pub stderr: Vec<u8>, pub stderr_dropped: u64,
+                                      pub stopped: Option<Limit> }          // Clone, Debug, PartialEq, Eq
+impl Output { pub const fn success(&self) -> bool }                          // no limit reached and code 0
+#[non_exhaustive] pub enum Limit { Time, Stdout }                            // Copy, Eq, Hash
+```
+
+`run` writes `input` to the program's standard input and closes it (empty: the end at once) while it reads both outputs, so no
+size deadlocks; a program that ends or closes its input without reading all of it is no error. `settings`:
+
+- `time_limit`: the whole run, the start included; `Duration::MAX` is none.
+- `max_stdout`: exactly that many bytes is within it. One more ends the run at once, `stdout` holding the first `max_stdout`,
+  `stopped` `Some(Limit::Stdout)` (also when the program had already ended, or the time ran out too).
+- `stderr_tail`: the newest bytes of standard error kept, the older counted in `stderr_dropped`; it never ends the run.
+- `linger`: once the program has ended, how long what it started has to close the pipes it was given (and so to add output);
+  never past `time_limit`.
+
+A limit reached is `Ok`, with what had been read. **Check `stopped` or `success()`, not `exit` alone**: a program that ended by
+itself with code 0 may still have had its output cut. The exit of a stopped program is a killed one's (signal 9 on Unix, code 1
+on Windows). `Err`: the program or a thread could not start, a pipe failed, or the system refused to end or tell of the process.
+
+Nothing the program started outlives the call, whether or not it holds a pipe: the whole tree is ended and the program
+collected. The exceptions are the tree's (below): a Unix process that left the group after its parent ended, and a Windows one
+started before its parent joined the job. On Unix the call gives up its ends of the pipes such a process holds and leaves no
+thread; on Windows it waits 5 s, and a thread on a pipe still open stays until the pipe closes. No console window on Windows.
 
 `Process::start` runs the program with standard input and output piped and standard error per `stderr`: `capture` (default) drains it
 on a thread of its own into the newest `stderr_tail` bytes (older bytes are counted in `dropped`; 0 keeps none), so a child that logs

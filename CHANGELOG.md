@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Feature `process`: `Process::run`, a program run to its end within limits: input given at once, standard output kept up to
+  `max_stdout` (a byte more ends the run), the newest `stderr_tail` bytes of standard error, a `time_limit`, and a `linger` for
+  what the program started to close its pipes. `RunSettings` (finite defaults: 60 s, 16 MiB, 64 KiB, 500 ms), `Output` (exit,
+  output, standard error, and the `Limit` that stopped it). The whole tree is ended before the call returns and no thread is left
+  behind.
 - `Channel::wake`: ends one blocked `receive`, or the next one if none is blocked, early with `Failure::Timeout`, leaving the channel open
   and usable, so a reader can be stopped without closing a channel meant for reuse. A message already held is returned first, and a
   `receive` that returns a message or the end spends the wake. The default does nothing; `StreamChannel` and `MuxChannel` implement it,
