@@ -90,3 +90,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `NonDefault::new`, `NonDefault::from_difference` and `NonDefault::of_settings` (`coqui_builder::non_defaults(&settings)`).
 - The `guatiao` and `guatiao-serde` dependencies, and the guatiao value form of the settings types (`ToValue`, `FromValue`,
   `Schema`), so a settings value is read from text but no longer written to it.
+
+### Fixed
+
+- On Windows, a copy of a socket connected with a time limit could refuse `shutdown`, so ending a split `TcpStream` sometimes never reached
+  the peer (about one connection in fifty): `Split` and `tcp::Connector` settle the socket before it is copied.

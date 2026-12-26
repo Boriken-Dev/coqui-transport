@@ -141,6 +141,36 @@ fn a_split_socket_ends_its_writing_when_the_writing_half_is_dropped() {
     assert!(matches!(blocked.join().unwrap(), Ok(0) | Err(_)));
 }
 
+/// Connections enough that a copy which cannot end its socket shows: on Windows about one in fifty
+/// was one.
+const FRESH: usize = 300;
+
+#[test]
+fn interrupting_a_split_of_a_fresh_connection_always_ends_it_for_the_peer() {
+    let listener = TcpListener::bind(loopback()).unwrap();
+    let address = listener.local_addr().unwrap();
+    for at in 0..FRESH {
+        let stream = TcpStream::connect_timeout(&address, Duration::from_secs(5)).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(WAIT).unwrap();
+        let halves = stream.split().unwrap();
+        halves.interrupt.as_ref().unwrap().interrupt();
+        assert_eq!(peer.read(&mut [0; 8]).ok(), Some(0), "connection {at}");
+    }
+}
+
+#[test]
+fn a_copy_of_a_stream_a_connector_opened_can_always_shut_it_down() {
+    let listener = TcpListener::bind(loopback()).unwrap();
+    let connector = tcp::Connector::new([listener.local_addr().unwrap()]);
+    for at in 0..FRESH {
+        let stream = connector.connect(Duration::from_secs(5)).unwrap();
+        let _peer = listener.accept().unwrap();
+        let copy = stream.try_clone().unwrap();
+        assert!(copy.shutdown(Shutdown::Both).is_ok(), "connection {at}");
+    }
+}
+
 #[test]
 fn a_connector_tries_each_address_in_order() {
     let listener = TcpListener::bind(loopback()).unwrap();

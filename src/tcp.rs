@@ -33,6 +33,7 @@ impl Split for TcpStream {
         if self.read_timeout()?.is_none() {
             self.set_read_timeout(Some(WAKE))?;
         }
+        settle(&self);
         let reader = self.try_clone()?;
         let control = self.try_clone()?;
         Ok(
@@ -74,6 +75,13 @@ impl Drop for WriteHalf {
     fn drop(&mut self) {
         let _ = self.0.shutdown(Shutdown::Write);
     }
+}
+
+/// Has `stream` learn that it is connected, before it is copied. On Windows a handle copied from a
+/// socket that [`TcpStream::connect_timeout`] connected may not know it, and then refuses
+/// `shutdown` for good. Any answer will do: a peer already gone has none.
+fn settle(stream: &TcpStream) {
+    let _ = stream.peer_addr();
 }
 
 /// Opens TCP connections to the addresses it was given, trying each in order until one opens.
@@ -136,6 +144,7 @@ impl Connector {
             match attempt {
                 Ok(stream) => {
                     stream.set_nodelay(self.nodelay)?;
+                    settle(&stream);
                     return Ok(stream);
                 }
                 Err(error) => last = error,
