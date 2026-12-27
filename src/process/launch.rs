@@ -59,7 +59,9 @@ impl Launch {
         self
     }
 
-    /// Removes one variable from the inherited environment.
+    /// Removes one variable from the inherited environment. One that `env`
+    /// sets stays set, whichever was called last, unlike
+    /// `std::process::Command::env_remove`.
     pub fn remove_env(mut self, name: impl AsRef<OsStr>) -> Self {
         self.remove_env.push(name.as_ref().to_owned());
         self
@@ -133,5 +135,26 @@ impl fmt::Debug for Launch {
             .field("remove_env", &self.remove_env)
             .field("clear_env", &self.clear_env)
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_variable_set_and_removed_stays_set_in_either_order() {
+        let set = |launch: Launch| {
+            launch
+                .command()
+                .get_envs()
+                .any(|(name, value)| name == "COQUI_T_BOTH" && value == Some(OsStr::new("1")))
+        };
+        assert!(set(Launch::new("x")
+            .env("COQUI_T_BOTH", "1")
+            .remove_env("COQUI_T_BOTH")));
+        assert!(set(Launch::new("x")
+            .remove_env("COQUI_T_BOTH")
+            .env("COQUI_T_BOTH", "1")));
     }
 }

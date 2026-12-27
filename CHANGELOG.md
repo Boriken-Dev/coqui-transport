@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   output, standard error, and the `Limit` that stopped it). The whole tree is ended before the call returns and no thread is left
   behind. The input, the output and the buffers between are wiped from memory (`Zeroizing<Vec<u8>>`), as is the standard error any
   `Process` keeps.
+- `Launch::remove_env` acts on the inherited environment alone, said in its documentation: a variable `Launch::env` sets stays set,
+  whichever was called last, where `std::process::Command`'s later call wins.
 - `Channel::wake`: ends one blocked `receive`, or the next one if none is blocked, early with `Failure::Timeout`, leaving the channel open
   and usable, so a reader can be stopped without closing a channel meant for reuse. A message already held is returned first, and a
   `receive` that returns a message or the end spends the wake. The default does nothing; `StreamChannel` and `MuxChannel` implement it,
