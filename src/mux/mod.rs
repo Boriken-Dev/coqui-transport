@@ -539,6 +539,10 @@ impl Channel for MuxChannel {
         self.engine().unwake(self.number);
     }
 
+    fn can_wake(&self) -> bool {
+        true
+    }
+
     fn set_max_message(&self, bytes: usize) {
         self.engine()
             .set_limits(self.number, Some(bytes), Some(bytes));

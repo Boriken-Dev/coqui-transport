@@ -17,7 +17,7 @@ use crate::failure::Failure;
 use crate::frame::versioned::{DecodeError, Frame, Kind, OVERHEAD, tagged};
 use crate::sync::{locked, wait, wait_until};
 
-/// How often the reader looks up from the carrier to see whether the multiplexer is closing.
+/// How often the reader looks up from a carrier that cannot be woken, to see whether the multiplexer is closing.
 const POLL: Duration = Duration::from_millis(250);
 /// What a queued frame counts beyond its bytes.
 const COST: usize = 64;
@@ -432,6 +432,8 @@ impl Engine {
         }
         self.wake_all();
         self.wait_for(until, |state| state.writer_done);
+        // The carrier's close ends the reader's wait too, but may take its whole limit to do it.
+        self.carrier.wake();
         self.close_carrier();
         self.wait_for(until, |state| state.carrier_closed);
         self.wait_for(until, |state| state.reader_done);
@@ -467,11 +469,12 @@ impl Engine {
     }
 
     fn read_frames(self: &Arc<Self>) {
+        let wait = (!self.carrier.can_wake()).then_some(POLL);
         loop {
             if locked(&self.state).closing {
                 return;
             }
-            match self.carrier.receive(Some(POLL)) {
+            match self.carrier.receive(wait) {
                 Ok(Some(bytes)) => {
                     if let Err(failure) = self.accept(&bytes) {
                         self.fail(failure);

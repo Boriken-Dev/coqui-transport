@@ -252,6 +252,7 @@ impl coqui_transport::mux::MuxChannel
 pub fn coqui_transport::mux::MuxChannel::counters(&self) -> coqui_transport::mux::Counters
 pub const fn coqui_transport::mux::MuxChannel::number(&self) -> u16
 impl coqui_transport::Channel for coqui_transport::mux::MuxChannel
+pub fn coqui_transport::mux::MuxChannel::can_wake(&self) -> bool
 pub fn coqui_transport::mux::MuxChannel::capabilities(&self) -> coqui_transport::Capabilities
 pub fn coqui_transport::mux::MuxChannel::close(&self)
 pub fn coqui_transport::mux::MuxChannel::datagrams(&self) -> core::option::Option<&dyn coqui_transport::Datagrams>
@@ -558,6 +559,7 @@ pub const coqui_transport::StreamChannel::DEFAULT_READ_BUFFER: usize
 pub const coqui_transport::StreamChannel::DEFAULT_SEND_LIMIT: core::time::Duration
 pub fn coqui_transport::StreamChannel::start<S: coqui_transport::Split, C: coqui_transport::frame::Codec>(S, C) -> core::io::error::Result<Self>
 impl coqui_transport::Channel for coqui_transport::StreamChannel
+pub fn coqui_transport::StreamChannel::can_wake(&self) -> bool
 pub fn coqui_transport::StreamChannel::capabilities(&self) -> coqui_transport::Capabilities
 pub fn coqui_transport::StreamChannel::close(&self)
 pub fn coqui_transport::StreamChannel::datagrams(&self) -> core::option::Option<&dyn coqui_transport::Datagrams>
@@ -607,6 +609,7 @@ pub fn coqui_transport::StreamChannelSettings::non_defaults(&self) -> alloc::vec
 impl core::default::Default for coqui_transport::StreamChannelSettings
 pub fn coqui_transport::StreamChannelSettings::default() -> Self
 pub trait coqui_transport::Channel: core::marker::Send + core::marker::Sync
+pub fn coqui_transport::Channel::can_wake(&self) -> bool
 pub fn coqui_transport::Channel::capabilities(&self) -> coqui_transport::Capabilities
 pub fn coqui_transport::Channel::close(&self)
 pub fn coqui_transport::Channel::datagrams(&self) -> core::option::Option<&dyn coqui_transport::Datagrams>
@@ -623,6 +626,7 @@ pub fn coqui_transport::Channel::set_pending(&self, usize) -> core::result::Resu
 pub fn coqui_transport::Channel::unwake(&self)
 pub fn coqui_transport::Channel::wake(&self)
 impl coqui_transport::Channel for alloc::boxed::Box<dyn coqui_transport::Channel>
+pub fn alloc::boxed::Box<dyn coqui_transport::Channel>::can_wake(&self) -> bool
 pub fn alloc::boxed::Box<dyn coqui_transport::Channel>::capabilities(&self) -> coqui_transport::Capabilities
 pub fn alloc::boxed::Box<dyn coqui_transport::Channel>::close(&self)
 pub fn alloc::boxed::Box<dyn coqui_transport::Channel>::datagrams(&self) -> core::option::Option<&dyn coqui_transport::Datagrams>
@@ -639,6 +643,7 @@ pub fn alloc::boxed::Box<dyn coqui_transport::Channel>::set_pending(&self, usize
 pub fn alloc::boxed::Box<dyn coqui_transport::Channel>::unwake(&self)
 pub fn alloc::boxed::Box<dyn coqui_transport::Channel>::wake(&self)
 impl coqui_transport::Channel for coqui_transport::StreamChannel
+pub fn coqui_transport::StreamChannel::can_wake(&self) -> bool
 pub fn coqui_transport::StreamChannel::capabilities(&self) -> coqui_transport::Capabilities
 pub fn coqui_transport::StreamChannel::close(&self)
 pub fn coqui_transport::StreamChannel::datagrams(&self) -> core::option::Option<&dyn coqui_transport::Datagrams>
@@ -655,6 +660,7 @@ pub fn coqui_transport::StreamChannel::set_pending(&self, usize) -> core::result
 pub fn coqui_transport::StreamChannel::unwake(&self)
 pub fn coqui_transport::StreamChannel::wake(&self)
 impl coqui_transport::Channel for coqui_transport::mux::MuxChannel
+pub fn coqui_transport::mux::MuxChannel::can_wake(&self) -> bool
 pub fn coqui_transport::mux::MuxChannel::capabilities(&self) -> coqui_transport::Capabilities
 pub fn coqui_transport::mux::MuxChannel::close(&self)
 pub fn coqui_transport::mux::MuxChannel::datagrams(&self) -> core::option::Option<&dyn coqui_transport::Datagrams>

@@ -2,7 +2,8 @@
 
 mod support;
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -73,13 +74,25 @@ fn a_wake_with_no_receive_blocked_ends_the_next_one_only() {
     usable_after(&reader, &writer);
 }
 
+/// What `reader` holds, asked for beside a wake. A timeout says the message had not arrived, so it is asked for again; one every
+/// time says a wake hides it.
+fn held_beside_a_wake(reader: &dyn Channel) -> Vec<u8> {
+    for nap in [50, 200, 1000, 5000] {
+        thread::sleep(Duration::from_millis(nap));
+        reader.wake();
+        match reader.receive(WAIT) {
+            Err(Failure::Timeout) => {}
+            next => return next.unwrap().unwrap(),
+        }
+    }
+    panic!("a wake hides a message that is held");
+}
+
 #[test]
 fn a_wake_does_not_hide_a_message_that_is_already_held() {
     let (reader, writer) = streams();
     writer.send(b"held").unwrap();
-    thread::sleep(Duration::from_millis(100));
-    reader.wake();
-    assert_eq!(reader.receive(WAIT).unwrap(), Some(b"held".to_vec()));
+    assert_eq!(held_beside_a_wake(&reader), b"held");
     // Returning the message spent the wake.
     assert_eq!(
         reader.receive(Some(Duration::from_millis(100))),
@@ -200,4 +213,164 @@ fn the_default_unwake_does_nothing() {
         fn close(&self) {}
     }
     Silent.unwake();
+}
+
+/// What `can_wake` promises, over many short rounds so the wake lands before, inside and after the wait: each `wake` ends one
+/// `receive` that has no timeout, a cancelled one ends none, and a `close` ends the last.
+fn keeps_its_promise(reader: &Arc<dyn Channel>, writer: &dyn Channel) {
+    const ROUNDS: u32 = 2000;
+    assert!(reader.can_wake());
+    let (ended, ends) = mpsc::channel();
+    let blocked = Arc::clone(reader);
+    let handle = thread::spawn(move || {
+        for _ in 0..ROUNDS {
+            ended.send(blocked.receive(None)).unwrap();
+        }
+    });
+    for round in 0..ROUNDS {
+        for _ in 0..(round % 50) * 20 {
+            std::hint::spin_loop();
+        }
+        reader.wake();
+        assert_eq!(
+            ends.recv_timeout(PROMPT * 5),
+            Ok(Err(Failure::Timeout)),
+            "round {round}"
+        );
+    }
+    handle.join().unwrap();
+    reader.wake();
+    reader.unwake();
+    assert_eq!(
+        reader.receive(Some(Duration::from_millis(20))),
+        Err(Failure::Timeout)
+    );
+    usable_after(&**reader, writer);
+    let blocked = Arc::clone(reader);
+    let handle = thread::spawn(move || blocked.receive(None));
+    thread::sleep(Duration::from_millis(20));
+    reader.close();
+    assert_eq!(handle.join().unwrap(), Ok(None));
+}
+
+#[test]
+fn a_channel_that_can_be_woken_ends_a_receive_with_no_timeout_every_time() {
+    let (reader, writer) = streams();
+    keeps_its_promise(&(Arc::new(reader) as Arc<dyn Channel>), &writer);
+    let (reader, writer) = streams();
+    let boxed: Box<dyn Channel> = Box::new(reader);
+    keeps_its_promise(&(Arc::new(boxed) as Arc<dyn Channel>), &writer);
+    let (one, other) = streams();
+    let near = Mux::start(one).unwrap();
+    let far = Mux::start(other).unwrap();
+    let reader: Arc<dyn Channel> = Arc::new(near.channel(1).unwrap());
+    keeps_its_promise(&reader, &far.channel(1).unwrap());
+}
+
+/// A carrier that counts how often a `receive` returns, and can be woken or not.
+struct Counted {
+    inner: StreamChannel,
+    /// Receives begun, and those over.
+    begun: Arc<AtomicUsize>,
+    returned: Arc<AtomicUsize>,
+    wakes: bool,
+    /// How long its own close takes, as one that waits for a peer does.
+    closing: Duration,
+}
+
+impl Channel for Counted {
+    fn send(&self, message: &[u8]) -> Result<(), Failure> {
+        self.inner.send(message)
+    }
+    fn receive(&self, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, Failure> {
+        self.begun.fetch_add(1, Ordering::SeqCst);
+        let next = self.inner.receive(timeout);
+        self.returned.fetch_add(1, Ordering::SeqCst);
+        next
+    }
+    fn close(&self) {
+        thread::sleep(self.closing);
+        self.inner.close();
+    }
+    fn wake(&self) {
+        if self.wakes {
+            self.inner.wake();
+        }
+    }
+    fn can_wake(&self) -> bool {
+        self.wakes
+    }
+}
+
+#[test]
+fn the_default_channel_and_a_box_of_one_cannot_be_woken() {
+    let (inner, _writer) = streams();
+    let plain: Box<dyn Channel> = Box::new(Counted {
+        inner,
+        begun: Arc::default(),
+        returned: Arc::default(),
+        wakes: false,
+        closing: Duration::ZERO,
+    });
+    assert!(!plain.can_wake());
+    struct Silent;
+    impl Channel for Silent {
+        fn send(&self, _: &[u8]) -> Result<(), Failure> {
+            Ok(())
+        }
+        fn receive(&self, _: Option<Duration>) -> Result<Option<Vec<u8>>, Failure> {
+            Ok(None)
+        }
+        fn close(&self) {}
+    }
+    assert!(!Silent.can_wake());
+}
+
+#[test]
+fn an_idle_mux_never_comes_back_from_a_carrier_that_can_be_woken_and_still_closes_at_once() {
+    for wakes in [true, false] {
+        let (inner, _peer) = streams();
+        let returned = Arc::new(AtomicUsize::new(0));
+        let mux = Mux::start(Counted {
+            inner,
+            begun: Arc::default(),
+            returned: Arc::clone(&returned),
+            wakes,
+            closing: Duration::ZERO,
+        })
+        .unwrap();
+        thread::sleep(Duration::from_secs(1));
+        let count = returned.load(Ordering::SeqCst);
+        // The carrier that cannot be woken shows the count counts.
+        assert_eq!(count == 0, wakes, "{count} returns in a second");
+        let closing = Instant::now();
+        mux.close();
+        assert!(closing.elapsed() < PROMPT, "took {:?}", closing.elapsed());
+    }
+}
+
+#[test]
+fn a_closing_mux_stops_its_reader_before_a_slow_carrier_has_closed() {
+    let (inner, _peer) = streams();
+    let (begun, returned) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let mux = Mux::start(Counted {
+        inner,
+        begun: Arc::clone(&begun),
+        returned: Arc::clone(&returned),
+        wakes: true,
+        closing: PROMPT * 2,
+    })
+    .unwrap();
+    // A close before the reader waits has nothing to end.
+    while begun.load(Ordering::SeqCst) == 0 {
+        thread::sleep(Duration::from_millis(1));
+    }
+    thread::scope(|scope| {
+        scope.spawn(|| mux.close());
+        let asked = Instant::now();
+        while returned.load(Ordering::SeqCst) == 0 {
+            assert!(asked.elapsed() < PROMPT, "the reader waits for the close");
+            thread::sleep(Duration::from_millis(5));
+        }
+    });
 }

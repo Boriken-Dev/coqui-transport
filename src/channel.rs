@@ -34,13 +34,24 @@ pub trait Channel: Send + Sync {
     /// Ends one blocked [`receive`](Self::receive), or the next one if none is blocked, early with [`Failure::Timeout`], so a
     /// reader thread can be told to stop without closing a channel its owner means to reuse. Messages already held are still
     /// returned first, and the channel stays open and usable. A reader that returns a message or the end consumes the wake.
-    /// The default does nothing: a channel whose `receive` can block longer than its caller wants to wait should override it.
+    /// The default does nothing: a channel whose `receive` can block longer than its caller wants to wait should override it, and
+    /// [`can_wake`](Self::can_wake) with it.
     fn wake(&self) {}
 
     /// Cancels a [`wake`](Self::wake) that no `receive` has spent, so the next `receive` waits as its timeout says. It touches no
     /// message the channel holds, and a wake already spent is not remembered. A caller that woke a reader it has since joined
     /// uses it to leave nothing behind for the channel's next user. The default does nothing, as `wake` does.
     fn unwake(&self) {}
+
+    /// Whether [`wake`](Self::wake) works here: `true` promises that a `wake`, or a [`close`](Self::close) from another thread, ends a
+    /// `receive` that waits without limit, at once and every time. A reader of such a channel can wait with no timeout and still
+    /// be told to stop, where any other has to come back and look. It is asked before waiting, which is why `wake` does not answer it.
+    ///
+    /// The answer is the same for the channel's whole life, and a channel wrapping another gives the other's. `false`, the default,
+    /// promises nothing.
+    fn can_wake(&self) -> bool {
+        false
+    }
 
     /// Changes the largest message this channel takes from now on, both ways, so a server can hold an unproven peer
     /// to a small limit and raise it once the peer is proven. A channel with no limit of its own ignores it.
@@ -200,6 +211,10 @@ impl Channel for alloc::boxed::Box<dyn Channel> {
 
     fn unwake(&self) {
         (**self).unwake();
+    }
+
+    fn can_wake(&self) -> bool {
+        (**self).can_wake()
     }
 
     fn set_max_message(&self, bytes: usize) {

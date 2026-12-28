@@ -436,6 +436,10 @@ impl Channel for StreamChannel {
         locked(&self.shared.inbound).woken = false;
     }
 
+    fn can_wake(&self) -> bool {
+        true
+    }
+
     fn set_max_message(&self, bytes: usize) {
         {
             let mut inbound = locked(&self.shared.inbound);
