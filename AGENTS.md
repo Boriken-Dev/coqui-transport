@@ -29,6 +29,7 @@ pub trait Channel: Send + Sync {
     fn close(&self);                                                                       // repeatable, also after a failure
     fn wake(&self) {}                                                                      // ends one blocked or the next receive early; default no-op
     fn unwake(&self) {}                                                                    // cancels a wake no receive spent; default no-op
+    fn can_wake(&self) -> bool { false }                                                   // whether wake (and close) ends a receive(None), always
     fn set_max_message(&self, _bytes: usize) {}                                            // both ways, from now on; default ignores it
     fn set_max_receive(&self, _bytes: usize) {}
     fn set_max_receive_after(&self, messages: usize, bytes: usize) -> Result<(), Failure> { /* 0: set_max_receive; else Err(Unsupported) */ }
@@ -53,7 +54,11 @@ returns a message or the end spends the wake. The channel stays open. `StreamCha
 is the one logical channel's) and `Box<dyn Channel>` implement it; the default does nothing, so a channel whose `receive` can block
 should override it. `unwake()` cancels a wake that no `receive` has spent, for a caller that woke a reader it has since joined and
 must leave the channel as it found it: it never touches a held message, and the next `receive` waits for its own timeout. The
-same types implement it (`Box<dyn Channel>` forwards it); the default does nothing. `AsyncChannel` has none: dropping its future cancels the wait.
+same types implement it (`Box<dyn Channel>` forwards it); the default does nothing. `can_wake()` says whether `wake`, or a `close` from
+another thread, ends a `receive` with no timeout, at once and every time: `true` for `StreamChannel` and `MuxChannel`, the inner answer
+for `Box<dyn Channel>`, `false` by default. It never changes during a channel's life. A reader asks it once and waits without limit where
+it is `true`, so an idle link costs no wake-ups; a `Mux` does so with its carrier, and looks up every 250 ms from one that answers
+`false`. A wrapper forwards all three. `AsyncChannel` has none: dropping its future cancels the wait.
 
 `set_max_receive_after(n, bytes)` stages the read bound by position: the next `n` messages `receive` has not returned are held to
 the bound in force, every one after them to `bytes`, however far the driver reads ahead. Positions count from what `receive` has

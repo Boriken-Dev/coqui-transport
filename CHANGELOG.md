@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and `Box<dyn Channel>` forwards it.
 - `Channel::unwake`: cancels a `wake` that no `receive` has spent, so the next `receive` waits for its own timeout; a held message is
   never touched. The default does nothing; `StreamChannel` and `MuxChannel` implement it, and `Box<dyn Channel>` forwards it.
+- `Channel::can_wake`: whether `wake`, or a `close` from another thread, ends a `receive` that waits without limit, so a reader knows it
+  may wait with no timeout instead of coming back to look. `false` by default, `true` for `StreamChannel` and `MuxChannel`, forwarded by
+  `Box<dyn Channel>`. A `Mux` waits without limit on a carrier that answers `true`, so an idle one no longer wakes four times a second.
 
 - `frame::versioned`: the versioned frame, version 1: version, kind (message, datagram, close), channel (`u16`), sequence (`u32`),
   payload and a CRC-32C, 12 bytes of overhead, in one message of a `Channel`. `Frame` (`encode`, `decode`), `Kind`, `DecodeError`,
