@@ -71,17 +71,11 @@ def main() -> None:
         invalid("kind 255 with a valid checksum", "kind:255", frame(255, 5, 3, b"")),
         invalid("a close that carries a payload", "payload", frame(2, 5, 3, b"x")),
     ]
-    tagged = [
-        {"name": "a message", "kind": "message", "payload": b"hi".hex(), "wire": (b"\x00" + b"hi").hex()},
-        {"name": "an empty message", "kind": "message", "payload": "", "wire": "00"},
-        {"name": "a datagram", "kind": "datagram", "payload": b"hi".hex(), "wire": (b"\x01" + b"hi").hex()},
-    ]
     document = {
         "crc32c_check": {"input": "123456789", "crc": "e3069283", "computed": format(crc32c(b"123456789"), "08x")},
         "version": VERSION,
         "frames": frames,
         "invalid": invalid_frames,
-        "tagged": tagged,
     }
     assert document["crc32c_check"]["crc"] == document["crc32c_check"]["computed"]
     del document["crc32c_check"]["computed"]

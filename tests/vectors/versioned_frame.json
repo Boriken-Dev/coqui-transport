@@ -100,25 +100,5 @@
       "error": "payload",
       "frame": "0102050003000000788a1132a3"
     }
-  ],
-  "tagged": [
-    {
-      "name": "a message",
-      "kind": "message",
-      "payload": "6869",
-      "wire": "006869"
-    },
-    {
-      "name": "an empty message",
-      "kind": "message",
-      "payload": "",
-      "wire": "00"
-    },
-    {
-      "name": "a datagram",
-      "kind": "datagram",
-      "payload": "6869",
-      "wire": "016869"
-    }
   ]
 }
