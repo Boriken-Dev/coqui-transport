@@ -1,5 +1,5 @@
-//! The multiplexer: logical channels, datagrams over the stream, head-of-line blocking, bounds,
-//! damage and the legacy wrapper, over `StreamChannel` carriers on in-memory streams.
+//! The multiplexer: logical channels, datagrams over the stream, head-of-line blocking, bounds and
+//! damage, over `StreamChannel` carriers on in-memory streams.
 
 mod support;
 
@@ -11,9 +11,7 @@ use coqui_builder::Partial;
 use coqui_transport::frame::LengthPrefix;
 use coqui_transport::frame::versioned::{Frame, Kind, OVERHEAD};
 use coqui_transport::memory;
-use coqui_transport::mux::{
-    DatagramDrop, Framing, Mux, MuxBuilder, MuxChannel, MuxSettings, OpenError,
-};
+use coqui_transport::mux::{DatagramDrop, Mux, MuxBuilder, MuxChannel, MuxSettings, OpenError};
 use coqui_transport::{Capabilities, Carrier, Channel, Delivery, Failure, StreamChannel};
 use support::WAIT;
 
@@ -40,7 +38,6 @@ fn pair() -> (Mux, Mux) {
 fn builder(settings: MuxSettings, carrier: impl Channel + 'static) -> Mux {
     MuxBuilder::new()
         .carrier(carrier)
-        .framing(settings.framing)
         .channels(settings.channels)
         .max_message(settings.max_message)
         .pending(settings.pending)
@@ -613,66 +610,6 @@ fn the_single_channel_shortcut_is_channel_zero() {
     assert!(b.datagrams().is_some());
 }
 
-// ----- the legacy wrapper -----
-
-#[test]
-fn the_legacy_wrapper_adds_datagrams_to_a_plain_codec_and_both_ends_wrap() {
-    let (one, other) = carriers();
-    let a = Mux::legacy(one).unwrap();
-    let b = Mux::legacy(other).unwrap();
-    a.send(b"message").unwrap();
-    a.datagrams().unwrap().send(b"datagram").unwrap();
-    assert_eq!(b.receive(WAIT).unwrap().unwrap(), b"message");
-    assert_eq!(
-        b.datagrams().unwrap().receive(WAIT).unwrap().unwrap(),
-        b"datagram"
-    );
-    assert_eq!(b.datagrams().unwrap().delivery(), Delivery::OverStream);
-}
-
-#[test]
-fn the_legacy_wrapper_puts_one_tag_byte_on_the_wire_and_nothing_else() {
-    let (one, raw) = carriers();
-    let a = Mux::legacy(one).unwrap();
-    a.send(b"hi").unwrap();
-    a.datagrams().unwrap().send(b"yo").unwrap();
-    let mut seen = vec![
-        raw.receive(WAIT).unwrap().unwrap(),
-        raw.receive(WAIT).unwrap().unwrap(),
-    ];
-    seen.sort();
-    assert_eq!(seen, vec![b"\x00hi".to_vec(), b"\x01yo".to_vec()]);
-    // And it reads the same.
-    raw.send(b"\x00plain").unwrap();
-    raw.send(b"\x01gram").unwrap();
-    assert_eq!(a.receive(WAIT).unwrap().unwrap(), b"plain");
-    assert_eq!(
-        a.datagrams().unwrap().receive(WAIT).unwrap().unwrap(),
-        b"gram"
-    );
-}
-
-#[test]
-fn the_legacy_wrapper_reads_a_peer_that_does_not_wrap_as_a_breach() {
-    for first in [&b"\x07abc"[..], b""] {
-        let (one, raw) = carriers();
-        let a = Mux::legacy(one).unwrap();
-        raw.send(first).unwrap();
-        assert_eq!(a.receive(WAIT), Err(Failure::Protocol));
-    }
-}
-
-#[test]
-fn the_legacy_wrapper_has_one_channel() {
-    let (one, _other) = carriers();
-    let mut settings = MuxSettings::new();
-    settings.framing = Framing::Tagged;
-    settings.channels = 8;
-    let mux = builder(settings, one);
-    assert!(mux.channel(0).is_ok());
-    assert_eq!(mux.channel(1).err(), Some(OpenError::Number));
-}
-
 // ----- settings -----
 
 #[test]
@@ -680,7 +617,6 @@ fn the_defaults_are_the_documented_ones() {
     let settings = MuxSettings::new();
     assert_eq!(settings, MuxSettings::default());
     assert!(settings.non_defaults().is_empty());
-    assert_eq!(settings.framing, Framing::Versioned);
     assert_eq!(settings.channels, 16);
     assert_eq!(settings.max_message, 1024 * 1024 - 12);
     assert_eq!(settings.pending, 64);
@@ -700,8 +636,8 @@ fn settings_are_read_from_text_and_unknown_keys_are_refused() {
             .build()
             .map_err(|error| error.to_string())
     };
-    let settings = read("framing = \"tagged\"\nmax_datagram = 500\ndatagram_drop = \"newest\"\nsend_limit = \"250ms\"").unwrap();
-    assert_eq!(settings.framing, Framing::Tagged);
+    let settings =
+        read("max_datagram = 500\ndatagram_drop = \"newest\"\nsend_limit = \"250ms\"").unwrap();
     assert_eq!(settings.max_datagram, 500);
     assert_eq!(settings.datagram_drop, DatagramDrop::Newest);
     assert_eq!(settings.send_limit, Duration::from_millis(250));
@@ -711,12 +647,9 @@ fn settings_are_read_from_text_and_unknown_keys_are_refused() {
         .map(|n| n.setting)
         .collect();
     keys.sort();
-    assert_eq!(
-        keys,
-        ["datagram_drop", "framing", "max_datagram", "send_limit"]
-    );
+    assert_eq!(keys, ["datagram_drop", "max_datagram", "send_limit"]);
     assert!(read("windows = 4").is_err());
-    assert!(read("framing = \"cobs\"").is_err());
+    assert!(read("datagram_drop = \"random\"").is_err());
     assert_eq!(read("").unwrap(), MuxSettings::new());
 }
 
@@ -733,8 +666,7 @@ fn the_builder_setters_reach_the_settings() {
         .max_datagram(100)
         .datagram_queue(5)
         .datagram_pending(6)
-        .datagram_drop(DatagramDrop::Newest)
-        .framing(Framing::Versioned);
+        .datagram_drop(DatagramDrop::Newest);
     let mut keys: Vec<String> = builder
         .non_defaults()
         .into_iter()

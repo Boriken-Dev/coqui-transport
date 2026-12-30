@@ -136,30 +136,8 @@ fn dropping_a_multiplexer_is_bounded_by_its_send_limit_whatever_the_carrier_clos
 }
 
 #[test]
-fn closing_the_legacy_channel_flushes_and_closes_the_carrier() {
-    let (one, other) = carriers();
-    let a = Mux::legacy(one).unwrap();
-    let b = Mux::legacy(other).unwrap();
-    a.send(b"last").unwrap();
-    a.close();
-    assert_eq!(b.receive(WAIT).unwrap().unwrap(), b"last");
-    assert_eq!(b.receive(WAIT), Ok(None));
-}
-
-#[test]
-fn a_legacy_channel_that_fails_ends_the_link_for_the_peer() {
-    let (one, other) = carriers();
-    let a = Mux::legacy(one).unwrap();
-    let b = Mux::legacy(other).unwrap();
-    a.set_max_receive(10);
-    b.send(&[0; 11]).unwrap();
-    assert_eq!(a.receive(WAIT), Err(Failure::Protocol));
-    assert_eq!(b.receive(WAIT), Ok(None));
-}
-
-#[test]
 fn a_peer_that_is_not_framed_is_a_breach_not_a_counter() {
-    // A legacy peer whose messages happen to start with the version byte.
+    // An unframed peer whose messages happen to start with the version byte.
     let (one, raw) = carriers();
     let a = Mux::single(one).unwrap();
     for _ in 0..40 {

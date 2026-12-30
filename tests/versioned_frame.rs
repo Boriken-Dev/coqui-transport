@@ -2,7 +2,7 @@
 //! and its decoder against arbitrary input.
 
 use coqui_transport::frame::versioned::{
-    DecodeError, Frame, HEADER, Kind, OVERHEAD, TRAILER, VERSION, crc32c, tagged,
+    DecodeError, Frame, HEADER, Kind, OVERHEAD, TRAILER, VERSION, crc32c,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -99,21 +99,6 @@ fn every_invalid_vector_is_refused_for_its_reason() {
             Err(expected),
             "decoding {name}"
         );
-    }
-}
-
-#[test]
-fn the_tagged_vectors_are_one_byte_before_the_payload() {
-    let vectors = vectors();
-    for case in vectors["tagged"].as_array().expect("tagged") {
-        let tag = match case["kind"].as_str().expect("a kind") {
-            "message" => tagged::MESSAGE,
-            "datagram" => tagged::DATAGRAM,
-            other => panic!("unknown kind {other}"),
-        };
-        let wire = bytes(&case["wire"]);
-        assert_eq!(wire[0], tag);
-        assert_eq!(wire[1..], bytes(&case["payload"])[..]);
     }
 }
 

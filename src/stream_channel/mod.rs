@@ -45,7 +45,7 @@ use crate::sync::{locked, wait_until};
 /// [`Failure::NoProgress`], seen by the next call that waits on the writer, or by the writer itself
 /// on a stream with a write timeout.
 ///
-/// `send` answers [`Failure::NoProgress`] in two cases, as the legacy channels do: with
+/// `send` answers [`Failure::NoProgress`] in two cases: with
 /// [`is_closed`](Channel::is_closed) still `false`, the queue was full, nothing was sent and the
 /// channel goes on; with it `true`, the writer stalled and the channel ended. After a local `close`
 /// a send is [`Failure::PathLost`]. [`capabilities`](Channel::capabilities) reports as

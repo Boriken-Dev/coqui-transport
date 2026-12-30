@@ -285,7 +285,6 @@ impl Frame { pub fn new(kind, channel, sequence, payload: impl Into<Vec<u8>>) ->
              pub fn decode(bytes: &[u8]) -> Result<Frame, DecodeError>; }              // checks: length, version, checksum, kind, payload
 pub enum DecodeError { Short, Version(u8), Checksum, Kind(u8), Payload }               // non_exhaustive, Copy, Error
 pub fn crc32c(bytes: &[u8]) -> u32;                                                    // check value of "123456789": 0xE3069283
-pub mod tagged { pub const MESSAGE: u8 = 0; pub const DATAGRAM: u8 = 1; }             // the legacy wrapper's one-byte tag
 
 // mux
 pub struct Mux;  pub struct MuxChannel;  // must_use, Debug; dropping the last handle (a Mux or any MuxChannel) closes everything
@@ -296,19 +295,18 @@ impl Mux {
     pub const DEFAULT_RECEIVED_BYTES: usize;  /* 16 MiB */  pub const DEFAULT_UNOPENED_BYTES: usize;  /* 64 KiB */  pub const DEFAULT_MAX_DAMAGED: usize;  /* 8 */
     pub fn start<T: Channel + 'static>(carrier: T) -> io::Result<Mux>;               // default settings; two threads
     pub fn single<T: Channel + 'static>(carrier: T) -> io::Result<MuxChannel>;        // channels = 1, then channel 0 (a frame for another number is a breach)
-    pub fn legacy<T: Channel + 'static>(carrier: T) -> io::Result<MuxChannel>;        // the explicit wrapper: Framing::Tagged, one tag byte, both ends wrap
     pub fn channel(&self, number: u16) -> Result<MuxChannel, OpenError>;              // a number is taken once, never reused
     pub fn counters(&self) -> Counters;  pub fn close(&self);                         // close: every channel, queue written, carrier closed once, threads ended, all within send_limit; repeatable
 }
 impl MuxChannel { pub const fn number(&self) -> u16;  pub fn counters(&self) -> Counters; }                                // implements Channel, with datagrams() = Some, Delivery::OverStream
 pub struct Counters { pub corrupt: u64, pub lost_datagrams: u64 }                      // non_exhaustive; frames dropped for a bad checksum; gaps in the datagram count
 pub enum OpenError { Number, InUse, Closed }                                          // non_exhaustive, Copy, Error
-pub enum Framing { Versioned, Tagged }  pub enum DatagramDrop { Oldest, Newest }      // non_exhaustive, Leaf: lowercase names in text
+pub enum DatagramDrop { Oldest, Newest }                                             // non_exhaustive, Leaf: lowercase names in text
 // Derived by coqui_builder::Builder from MuxParts<T: Channel + 'static> (settings + input `carrier`); the setters are inherent methods of MuxBuilder<T>.
 impl<T> MuxBuilder<T> { pub fn new() -> Self;  pub fn carrier(self, T) -> Self;
-    pub fn framing / channels / max_message / pending / queued_bytes / received_bytes / unopened_bytes / max_damaged / send_limit / max_datagram / datagram_queue / datagram_pending / datagram_drop(..) -> Self;
+    pub fn channels / max_message / pending / queued_bytes / received_bytes / unopened_bytes / max_damaged / send_limit / max_datagram / datagram_queue / datagram_pending / datagram_drop(..) -> Self;
     pub fn fill(self, Partial<MuxSettings>) -> Self;  pub fn non_defaults(&self) -> Vec<NonDefault>;  pub fn build(self) -> Result<Mux, BuildError<io::Error>>; }
-#[non_exhaustive] pub struct MuxSettings { pub framing, pub channels: usize, pub max_message: usize, pub pending: usize, pub queued_bytes: usize,
+#[non_exhaustive] pub struct MuxSettings { pub channels: usize, pub max_message: usize, pub pending: usize, pub queued_bytes: usize,
     pub received_bytes: usize, pub unopened_bytes: usize, pub max_damaged: usize,
     pub send_limit: Duration, pub max_datagram: usize, pub datagram_queue: usize, pub datagram_pending: usize, pub datagram_drop: DatagramDrop }   // Describe; Default = the DEFAULT_ constants
 ```
@@ -338,9 +336,6 @@ raise it above that. Each `MuxChannel` is a `Channel`: `send` queues (the queue 
 - **A breach ends everything** with `Failure::Protocol` and closes the carrier: a frame shorter than 12 bytes, another version, an unknown kind,
   a close with a payload, a channel number not below `channels`. A message over `max_message` that the carrier admitted fails only its
   channel; one over the carrier's own bound ends the carrier and so the multiplexer. A panic in either thread ends it with `Failure::Cancelled`.
-- **`Mux::legacy`**: for an operator who controls both ends of a legacy-codec link: one byte before every message and datagram (`0`, `1`),
-  one channel, no sequence, checksum or close frame: closing the channel (or its failing) flushes and closes the carrier, which is how the peer learns.
-  Both ends MUST wrap; an unwrapped peer is misread by one byte.
 
 ## Adapters
 

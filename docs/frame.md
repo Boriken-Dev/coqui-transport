@@ -9,22 +9,22 @@ The key words MUST and MUST NOT are used as in RFC 2119.
 
 ## What it is for
 
-A legacy codec (`LengthPrefix`) carries messages and nothing else: a second logical channel, a
-datagram or a version would reach the peer as an ordinary message. The versioned frame adds those,
-over any `Channel`: a TCP stream, a pipe, a child process's standard streams or a serial line.
+A codec such as `LengthPrefix` carries messages alone: a second logical channel, a datagram or a
+version would reach the peer as an ordinary message. The versioned frame adds those, over any
+`Channel`: a TCP stream, a pipe, a child process's standard streams or a serial line.
 
 ## Opting in
 
 **Both ends are configured for the frame; nothing negotiates it.** A negotiation would itself need a
-framing both ends already agree on, and the legacy peers this crate must not break would read the
-offer as a message. So an operator (or a protocol's specification) says "this link speaks version 1",
+framing both ends already agree on, and a peer that is not framed would read the offer as a
+message. So an operator (or a protocol's specification) says "this link speaks version 1",
 as it says which `LengthPrefix` a link speaks, and nothing in the bytes selects it. The version byte
 in every frame makes a mistake loud instead of silent. A peer on another version is a
 `Failure::Protocol` on its first frame for certain. A peer that is not framed at all is one on its
 first message unless that message happens to start with the byte `1` and be at least 12 bytes
 long; then its checksum fails, and a checksum that fails before any frame has passed it is a
-breach too, so the first such message ends the link. A legacy peer therefore never goes on
-unnoticed, whatever it sends.
+breach too, so the first such message ends the link. A peer that is not framed therefore never
+goes on unnoticed, whatever it sends.
 
 ## The frame
 
@@ -140,7 +140,6 @@ full (counted by `Datagrams::dropped`). They are never reported as `Unreliable`.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `framing` | `versioned` | `versioned`, or `tagged` for the legacy wrapper |
 | `channels` | 16 | how many channel numbers are accepted (at most 65536) |
 | `max_message` | 1 MiB less 12 | largest message, both ways; lowered to what the carrier admits |
 | `pending` | 64 | received messages a channel holds before the reader waits |
@@ -196,27 +195,6 @@ as long as the carrier's own limit. A thread or a carrier close still running wh
 passes is left to end by itself. A panic in either thread ends the multiplexer with
 `Failure::Cancelled`.
 
-## The legacy wrapper
-
-`Mux::legacy(channel)` (`Framing::Tagged`) is for an operator who controls both ends of a link whose
-codec is a legacy one and who wants datagrams on it. It adds **one byte** before every message and
-datagram, and nothing else:
-
-| Offset | Size | Field |
-| --- | --- | --- |
-| 0 | 1 | tag: `0` message, `1` datagram |
-| 1 | n | payload |
-
-One channel (`0`), no sequence, no checksum, no close frame (the carrier's end is the end), the
-same datagram queues and bounds. Closing the channel flushes what is queued and closes the carrier,
-which is how the peer learns of it; a failure of the channel (a message over its bound) ends the
-link the same way. **Both ends MUST wrap.** A peer that does not misreads every message by
-one byte, and a wrapped end reads a peer that does not as a breach (an unknown tag) or, worse,
-silently drops a first byte; nothing in the bytes tells a wrapped link from an unwrapped one. That is
-why it is a function you call and never a default, and why the versioned frame, which names its
-version, is preferred wherever both ends can be updated.
-
 ## Compatibility
 
-Version 1 is fixed once released. A change to the layout is version 2, which an older peer reads as
-a breach on the first frame. Unknown kinds are a breach, not ignored: a new kind is a new version.
+A frame of another version is a breach, and so is an unknown kind: neither is ignored.

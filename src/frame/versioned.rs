@@ -203,12 +203,3 @@ pub fn crc32c(bytes: &[u8]) -> u32 {
     }
     !crc
 }
-
-/// The tagged form: one byte before a message or a datagram, nothing else, for a wire whose codec
-/// is a legacy one (see `docs/frame.md`).
-pub mod tagged {
-    /// The tag of a message.
-    pub const MESSAGE: u8 = 0;
-    /// The tag of a datagram.
-    pub const DATAGRAM: u8 = 1;
-}

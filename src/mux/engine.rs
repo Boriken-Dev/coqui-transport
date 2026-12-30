@@ -10,11 +10,11 @@ use std::panic::catch_unwind;
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Instant;
 
-use super::{Counters, DatagramDrop, Framing, MuxSettings};
+use super::{Counters, DatagramDrop, MuxSettings};
 use crate::channel::Channel;
 use crate::deadline;
 use crate::failure::Failure;
-use crate::frame::versioned::{DecodeError, Frame, Kind, OVERHEAD, tagged};
+use crate::frame::versioned::{DecodeError, Frame, Kind, OVERHEAD};
 use crate::sync::{locked, wait, wait_until};
 
 /// How often the reader looks up from a carrier that cannot be woken, to see whether the multiplexer is closing.
@@ -28,18 +28,9 @@ const fn cost(length: usize) -> usize {
     length.saturating_add(COST)
 }
 
-/// The bytes a frame adds to its payload in this framing.
-pub(super) const fn overhead(framing: Framing) -> usize {
-    match framing {
-        Framing::Tagged => 1,
-        _ => OVERHEAD,
-    }
-}
-
 /// The settings the engine runs on, normalized.
 #[derive(Clone, Copy)]
 pub(super) struct Config {
-    pub(super) framing: Framing,
     pub(super) channels: usize,
     pub(super) max_message: usize,
     pub(super) pending: usize,
@@ -58,11 +49,7 @@ impl Config {
     /// The settings made ready; `max_message` is the setting already fitted to the carrier.
     pub(super) fn new(settings: MuxSettings, max_message: usize, max_datagram: usize) -> Self {
         Self {
-            framing: settings.framing,
-            channels: match settings.framing {
-                Framing::Tagged => 1,
-                _ => settings.channels.clamp(1, 1 << 16),
-            },
+            channels: settings.channels.clamp(1, 1 << 16),
             max_message,
             pending: settings.pending.max(1),
             queued_bytes: settings.queued_bytes,
@@ -230,20 +217,17 @@ impl State {
         }
     }
 
-    /// Closes a logical channel from this side, writing the close frame in the versioned framing.
+    /// Closes a logical channel from this side, writing the close frame.
     fn close_slot(&mut self, number: u16) {
-        let framing = self.config.framing;
         let slot = self.slot(number);
         if slot.local_closed {
             return;
         }
         slot.local_closed = true;
-        if framing == Framing::Versioned {
-            let frame = Frame::new(Kind::Close, number, slot.send_sequence, Vec::new()).encode();
-            slot.send_sequence = slot.send_sequence.wrapping_add(1);
-            self.queued = self.queued.saturating_add(frame.len() + COST);
-            self.frames.push_back(frame);
-        }
+        let frame = Frame::new(Kind::Close, number, slot.send_sequence, Vec::new()).encode();
+        slot.send_sequence = slot.send_sequence.wrapping_add(1);
+        self.queued = self.queued.saturating_add(frame.len() + COST);
+        self.frames.push_back(frame);
     }
 
     /// Ends one logical channel with a failure. A channel that was taken tells the peer by a close;
@@ -496,54 +480,45 @@ impl Engine {
 
     /// Takes one message of the carrier. An error is a breach of the wire that ends everything.
     fn accept(&self, bytes: &[u8]) -> Result<(), Failure> {
-        let framing = self.config().framing;
-        let (kind, number, sequence, payload) = match framing {
-            Framing::Tagged => match bytes.split_first() {
-                Some((&tagged::MESSAGE, rest)) => (Kind::Message, 0, None, rest.to_vec()),
-                Some((&tagged::DATAGRAM, rest)) => (Kind::Datagram, 0, None, rest.to_vec()),
-                _ => return Err(Failure::Protocol),
-            },
-            _ => match Frame::decode(bytes) {
-                Ok(frame) => {
-                    let mut state = locked(&self.state);
-                    state.valid_seen = true;
-                    state.damaged_run = 0;
-                    drop(state);
-                    (
-                        frame.kind,
-                        frame.channel,
-                        Some(frame.sequence),
-                        frame.payload,
-                    )
-                }
-                Err(DecodeError::Checksum) => {
-                    let mut state = locked(&self.state);
-                    state.corrupt = state.corrupt.saturating_add(1);
-                    state.damaged_run += 1;
-                    // Damage before any good frame is a peer that is not framed; a long run of it is
-                    // a link that is not carrying the stream.
-                    return if !state.valid_seen || state.damaged_run >= state.config.max_damaged {
-                        Err(Failure::Protocol)
-                    } else {
-                        Ok(())
-                    };
-                }
-                Err(_) => return Err(Failure::Protocol),
-            },
+        let Frame {
+            kind,
+            channel: number,
+            sequence,
+            payload,
+        } = match Frame::decode(bytes) {
+            Ok(frame) => frame,
+            Err(DecodeError::Checksum) => {
+                let mut state = locked(&self.state);
+                state.corrupt = state.corrupt.saturating_add(1);
+                state.damaged_run += 1;
+                // Damage before any good frame is a peer that is not framed; a long run of it is
+                // a link that is not carrying the stream.
+                return if !state.valid_seen || state.damaged_run >= state.config.max_damaged {
+                    Err(Failure::Protocol)
+                } else {
+                    Ok(())
+                };
+            }
+            Err(_) => return Err(Failure::Protocol),
         };
         let mut state = locked(&self.state);
+        state.valid_seen = true;
+        state.damaged_run = 0;
         if usize::from(number) >= state.config.channels {
             return Err(Failure::Protocol);
         }
         match kind {
-            Kind::Message => self.accept_message(state, number, sequence, payload),
+            Kind::Message => {
+                self.accept_message(state, number, sequence, payload);
+                Ok(())
+            }
             Kind::Close => {
                 let slot = state.slot(number);
                 if slot.ended() {
                     return Ok(());
                 }
                 let expected = slot.receive_sequence;
-                if sequence.is_some_and(|sequence| sequence != expected) {
+                if sequence != expected {
                     state.fail_slot(number, Failure::Protocol);
                 } else {
                     slot.receive_sequence = expected.wrapping_add(1);
@@ -554,16 +529,12 @@ impl Engine {
                 Ok(())
             }
             Kind::Datagram => {
-                let mut lost = 0;
-                if let Some(sequence) = sequence {
-                    let slot = state.slot(number);
-                    let gap = sequence.wrapping_sub(slot.datagram_receive);
-                    slot.datagram_receive = sequence.wrapping_add(1);
-                    if gap < 1 << 31 {
-                        lost = u64::from(gap);
-                    }
+                let slot = state.slot(number);
+                let gap = sequence.wrapping_sub(slot.datagram_receive);
+                slot.datagram_receive = sequence.wrapping_add(1);
+                if gap < 1 << 31 {
+                    state.lost = state.lost.saturating_add(u64::from(gap));
                 }
-                state.lost = state.lost.saturating_add(lost);
                 Self::keep_datagram(&mut state, number, payload);
                 drop(state);
                 self.inbox.notify_all();
@@ -635,26 +606,19 @@ impl Engine {
         &'a self,
         mut state: MutexGuard<'a, State>,
         number: u16,
-        sequence: Option<u32>,
+        sequence: u32,
         payload: Vec<u8>,
-    ) -> Result<(), Failure> {
+    ) {
         let config = state.config;
         let slot = state.slot(number);
         if slot.ended() {
-            return Ok(());
+            return;
         }
-        if sequence.is_some_and(|sequence| sequence != slot.receive_sequence)
-            || payload.len() > slot.max_receive
-        {
+        if sequence != slot.receive_sequence || payload.len() > slot.max_receive {
             state.fail_slot(number, Failure::Protocol);
             drop(state);
             self.wake_all();
-            // Without a close frame, a failed channel is the whole link.
-            return if config.framing == Framing::Tagged {
-                Err(Failure::Protocol)
-            } else {
-                Ok(())
-            };
+            return;
         }
         slot.receive_sequence = slot.receive_sequence.wrapping_add(1);
         let weight = cost(payload.len());
@@ -663,21 +627,21 @@ impl Engine {
                 state.fail_slot(number, Failure::Protocol);
                 drop(state);
                 self.wake_all();
-                return Ok(());
+                return;
             }
             state.hold(number, weight, false);
             state.slot(number).messages.push_back(payload);
             drop(state);
             self.inbox.notify_all();
-            return Ok(());
+            return;
         }
         loop {
             if state.over() {
-                return Ok(());
+                return;
             }
             let slot = state.slot(number);
             if slot.ended() {
-                return Ok(());
+                return;
             }
             let room = slot.messages.len() < slot.pending
                 && (state.received == 0
@@ -687,7 +651,7 @@ impl Engine {
                 state.slot(number).messages.push_back(payload);
                 drop(state);
                 self.inbox.notify_all();
-                return Ok(());
+                return;
             }
             state = wait(&self.space, state);
         }
@@ -747,10 +711,7 @@ impl Engine {
                     }
                     let sequence = slot.datagram_send;
                     slot.datagram_send = sequence.wrapping_add(1);
-                    return Some(match state.config.framing {
-                        Framing::Tagged => [&[tagged::DATAGRAM][..], &payload].concat(),
-                        _ => Frame::new(Kind::Datagram, number, sequence, payload).encode(),
-                    });
+                    return Some(Frame::new(Kind::Datagram, number, sequence, payload).encode());
                 }
             } else {
                 state.datagram_turn = true;
@@ -768,7 +729,7 @@ impl Engine {
     pub(super) fn send(&self, number: u16, message: &[u8], wait_for: Wait) -> Result<(), Failure> {
         let mut state = locked(&self.state);
         let config = state.config;
-        let cost = message.len() + overhead(config.framing) + COST;
+        let cost = message.len() + OVERHEAD + COST;
         loop {
             if let Some(failure) = Self::refused(&mut state, number) {
                 return Err(failure);
@@ -781,10 +742,7 @@ impl Engine {
                 let slot = state.slot(number);
                 let sequence = slot.send_sequence;
                 slot.send_sequence = sequence.wrapping_add(1);
-                let frame = match config.framing {
-                    Framing::Tagged => [&[tagged::MESSAGE][..], message].concat(),
-                    _ => Frame::new(Kind::Message, number, sequence, message).encode(),
-                };
+                let frame = Frame::new(Kind::Message, number, sequence, message).encode();
                 state.queued = state.queued.saturating_add(frame.len() + COST);
                 state.frames.push_back(frame);
                 drop(state);

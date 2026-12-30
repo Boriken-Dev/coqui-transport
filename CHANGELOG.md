@@ -32,13 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `frame::versioned`: the versioned frame, version 1: version, kind (message, datagram, close), channel (`u16`), sequence (`u32`),
   payload and a CRC-32C, 12 bytes of overhead, in one message of a `Channel`. `Frame` (`encode`, `decode`), `Kind`, `DecodeError`,
-  `crc32c`, `tagged` (the legacy wrapper's tags), specified in `docs/frame.md` with vectors made in Python.
+  `crc32c`, specified in `docs/frame.md` with vectors made in Python.
 - `mux`: `Mux` and `MuxChannel`: numbered logical channels on one `Channel`, both ends configured for the frame (nothing negotiates it),
   each a `Channel` with `Datagrams` reporting `Delivery::OverStream`. Datagram sends only enqueue; a full queue drops the oldest or the
   newest (`DatagramDrop`), counted by `dropped()`; payloads are bounded by `max_datagram` (1200). Damage is counted (`Counters`) and a
-  reliable channel that misses a frame ends with `Failure::Protocol`. `MuxSettings` and `MuxBuilder` (settings `framing`, `channels`,
+  reliable channel that misses a frame ends with `Failure::Protocol`. `MuxSettings` and `MuxBuilder` (settings `channels`,
   `max_message`, `pending`, `queued_bytes`, `send_limit`, `max_datagram`, `datagram_queue`, `datagram_pending`, `datagram_drop`).
-  `Mux::legacy`: the explicit wrapper that adds datagrams to a legacy-codec link by one tag byte, for an operator who controls both ends.
   Received memory is bounded by settings `received_bytes` (16 MiB) and `unopened_bytes` (64 KiB, for numbers nobody has taken, which never make
   the reader wait); `max_damaged` (8) ends a link whose frames keep failing their checksum, and a checksum failing before any good frame does
   at once. `max_message` is lowered to what the carrier admits (a carrier's bound is never raised), default 1 MiB less 12. Closing is bounded by

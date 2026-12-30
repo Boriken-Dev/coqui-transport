@@ -90,9 +90,6 @@ pub fn tokio::net::tcp::listener::TcpListener::accept(&self) -> coqui_transport:
 pub type coqui_transport::asynch::BoxFuture<'a, T> = core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = T> + core::marker::Send + 'a)>>
 pub mod coqui_transport::frame
 pub mod coqui_transport::frame::versioned
-pub mod coqui_transport::frame::versioned::tagged
-pub const coqui_transport::frame::versioned::tagged::DATAGRAM: u8
-pub const coqui_transport::frame::versioned::tagged::MESSAGE: u8
 #[non_exhaustive] pub enum coqui_transport::frame::versioned::DecodeError
 pub coqui_transport::frame::versioned::DecodeError::Checksum
 pub coqui_transport::frame::versioned::DecodeError::Kind(u8)
@@ -201,9 +198,6 @@ pub mod coqui_transport::mux
 #[non_exhaustive] pub enum coqui_transport::mux::DatagramDrop
 pub coqui_transport::mux::DatagramDrop::Newest
 pub coqui_transport::mux::DatagramDrop::Oldest
-#[non_exhaustive] pub enum coqui_transport::mux::Framing
-pub coqui_transport::mux::Framing::Tagged
-pub coqui_transport::mux::Framing::Versioned
 #[non_exhaustive] pub enum coqui_transport::mux::OpenError
 pub coqui_transport::mux::OpenError::Closed
 pub coqui_transport::mux::OpenError::InUse
@@ -230,7 +224,6 @@ pub const coqui_transport::mux::Mux::DEFAULT_UNOPENED_BYTES: usize
 pub fn coqui_transport::mux::Mux::channel(&self, u16) -> core::result::Result<coqui_transport::mux::MuxChannel, coqui_transport::mux::OpenError>
 pub fn coqui_transport::mux::Mux::close(&self)
 pub fn coqui_transport::mux::Mux::counters(&self) -> coqui_transport::mux::Counters
-pub fn coqui_transport::mux::Mux::legacy<T: coqui_transport::Channel + 'static>(T) -> core::io::error::Result<coqui_transport::mux::MuxChannel>
 pub fn coqui_transport::mux::Mux::single<T: coqui_transport::Channel + 'static>(T) -> core::io::error::Result<coqui_transport::mux::MuxChannel>
 pub fn coqui_transport::mux::Mux::start<T: coqui_transport::Channel + 'static>(T) -> core::io::error::Result<Self>
 impl core::fmt::Debug for coqui_transport::mux::Mux
@@ -281,7 +274,6 @@ pub coqui_transport::mux::MuxSettings::channels: usize
 pub coqui_transport::mux::MuxSettings::datagram_drop: coqui_transport::mux::DatagramDrop
 pub coqui_transport::mux::MuxSettings::datagram_pending: usize
 pub coqui_transport::mux::MuxSettings::datagram_queue: usize
-pub coqui_transport::mux::MuxSettings::framing: coqui_transport::mux::Framing
 pub coqui_transport::mux::MuxSettings::max_damaged: usize
 pub coqui_transport::mux::MuxSettings::max_datagram: usize
 pub coqui_transport::mux::MuxSettings::max_message: usize
@@ -300,7 +292,6 @@ pub fn coqui_transport::mux::MuxSettingsSetters::channels(self, usize) -> Self
 pub fn coqui_transport::mux::MuxSettingsSetters::datagram_drop(self, impl core::convert::Into<coqui_transport::mux::DatagramDrop>) -> Self
 pub fn coqui_transport::mux::MuxSettingsSetters::datagram_pending(self, usize) -> Self
 pub fn coqui_transport::mux::MuxSettingsSetters::datagram_queue(self, usize) -> Self
-pub fn coqui_transport::mux::MuxSettingsSetters::framing(self, impl core::convert::Into<coqui_transport::mux::Framing>) -> Self
 pub fn coqui_transport::mux::MuxSettingsSetters::max_damaged(self, usize) -> Self
 pub fn coqui_transport::mux::MuxSettingsSetters::max_datagram(self, usize) -> Self
 pub fn coqui_transport::mux::MuxSettingsSetters::max_message(self, usize) -> Self

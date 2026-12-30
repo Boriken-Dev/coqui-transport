@@ -39,8 +39,6 @@
 //! ends with [`Failure::Protocol`] rather than hand over a stream with a hole in it. A carrier that
 //! already drops damaged frames (a serial line's COBS) makes the same thing happen.
 //!
-//! [`Mux::legacy`] is the explicit wrapper for a legacy codec's wire: see [`Framing::Tagged`].
-//!
 //! ```
 //! use std::time::Duration;
 //! use coqui_transport::frame::LengthPrefix;
@@ -75,26 +73,12 @@ use std::thread::JoinHandle;
 
 use coqui_builder::{Builder, Describe, Leaf, NonDefault};
 
-use self::engine::{Config, Engine, overhead};
+use self::engine::{Config, Engine};
 use crate::capabilities::{Capabilities, Carrier};
 use crate::channel::{Channel, Datagrams, Delivery};
 use crate::deadline;
 use crate::failure::Failure;
 use crate::frame::versioned::OVERHEAD;
-
-/// How frames are laid out in the carrier's messages.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Leaf)]
-#[map(rename_all = "lowercase")]
-#[non_exhaustive]
-pub enum Framing {
-    /// The versioned frame ([`frame::versioned`](crate::frame::versioned)): logical channels, a
-    /// sequence and a checksum on every message.
-    Versioned,
-    /// One byte before each message or datagram and nothing else: one channel, no sequence, no
-    /// checksum, no close. For a wire whose codec is a legacy one and whose both ends the operator
-    /// controls: a peer that does not wrap its messages the same way misreads every one.
-    Tagged,
-}
 
 /// Which datagram goes when a datagram queue is full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Leaf)]
@@ -122,11 +106,8 @@ pub enum DatagramDrop {
 #[builder(setters_on = <T: Channel + 'static> MuxBuilder<T>)]
 #[non_exhaustive]
 pub struct MuxSettings {
-    /// How frames are laid out. Default `versioned`.
-    #[map(default = MuxSettings::new().framing)]
-    pub framing: Framing,
     /// How many logical channel numbers are accepted, 0 to `channels - 1`; a frame for another is a
-    /// breach. At most 65536; [`Framing::Tagged`] has one. Default [`Mux::DEFAULT_CHANNELS`].
+    /// breach. At most 65536. Default [`Mux::DEFAULT_CHANNELS`].
     #[map(default = MuxSettings::new().channels)]
     pub channels: usize,
     /// The largest message of a logical channel, both ways; a channel's `set_max_` calls can lower
@@ -194,7 +175,6 @@ impl MuxSettings {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            framing: Framing::Versioned,
             channels: Mux::DEFAULT_CHANNELS,
             max_message: Mux::DEFAULT_MAX_MESSAGE,
             pending: Mux::DEFAULT_PENDING,
@@ -362,27 +342,10 @@ impl Mux {
             .map_err(|error| io::Error::other(error.to_string()))
     }
 
-    /// The explicit wrapper for a legacy codec: `carrier` is a channel whose peer is unframed, and
-    /// this adds datagrams to it by [`Framing::Tagged`], one byte before every message. Use it only
-    /// where the operator controls both ends and both wrap: the peer's messages are otherwise
-    /// misread, one byte short.
-    ///
-    /// # Errors
-    ///
-    /// As [`start`](Self::start).
-    pub fn legacy<T: Channel + 'static>(carrier: T) -> io::Result<MuxChannel> {
-        let mut settings = MuxSettings::new();
-        settings.framing = Framing::Tagged;
-        let mux = Self::launch(carrier, settings)?;
-        mux.channel(0)
-            .map_err(|error| io::Error::other(error.to_string()))
-    }
-
     fn launch<T: Channel + 'static>(carrier: T, settings: MuxSettings) -> io::Result<Self> {
         // The carrier's own bounds decide: a frame must fit them, so the largest message is lowered to
         // what they admit, and a carrier that cannot hold a frame is refused.
         let capabilities = carrier.capabilities();
-        let reserved = overhead(settings.framing);
         let mut max_message = settings.max_message;
         let mut max_datagram = settings.max_datagram;
         for bound in [capabilities.max_send, capabilities.max_receive]
@@ -390,14 +353,14 @@ impl Mux {
             .flatten()
         {
             // A bound of exactly the frame's overhead holds an empty message.
-            if bound < reserved {
+            if bound < OVERHEAD {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "the carrier's message bound cannot hold a frame",
                 ));
             }
-            max_message = max_message.min(bound - reserved);
-            max_datagram = max_datagram.min(bound - reserved);
+            max_message = max_message.min(bound - OVERHEAD);
+            max_datagram = max_datagram.min(bound - OVERHEAD);
         }
         let engine = Arc::new(Engine::new(
             Box::new(carrier),
@@ -522,13 +485,7 @@ impl Channel for MuxChannel {
     }
 
     fn close(&self) {
-        if self.engine().config().framing == Framing::Tagged {
-            // The tagged framing has no close frame: the end of the carrier is the end, so the
-            // carrier is flushed and closed.
-            self.owner.close();
-        } else {
-            self.engine().close_channel(self.number);
-        }
+        self.engine().close_channel(self.number);
     }
 
     fn wake(&self) {
