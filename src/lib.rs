@@ -32,7 +32,7 @@ pub mod tcp;
 
 pub use capabilities::{Capabilities, Carrier};
 pub use channel::{Channel, Datagrams, Delivery};
-pub use connector::{Connector, Listener};
+pub use connector::{Connector, ListenFault, Listener};
 pub use coqui_builder::NonDefault;
 pub use failure::Failure;
 pub use stream::{Duplex, Halves, Interrupt, Split};

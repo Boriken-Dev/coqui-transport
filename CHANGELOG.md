@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ListenFault` (`Connection`, `Resources`, `Listener`) and `ListenFault::of(&std::io::Error)`: whose failure an error of accepting a
+  connection is, so a server knows whether to go on at once, wait and go on, or end. Read by error kind and by each system's
+  documented error numbers; anything else is the listener's. On Unix the crate depends on `libc` for those numbers.
 - Feature `process`: `Process::run`, a program run to its end within limits: input given at once, standard output kept up to
   `max_stdout` (a byte more ends the run), the newest `stderr_tail` bytes of standard error, a `time_limit`, and a `linger` for
   what the program started to close its pipes. `RunSettings` (finite defaults: 60 s, 16 MiB, 64 KiB, 500 ms), `Output` (exit,

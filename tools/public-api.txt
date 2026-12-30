@@ -492,6 +492,12 @@ pub const fn coqui_transport::Failure::is_path(self) -> bool
 impl core::error::Error for coqui_transport::Failure
 impl core::fmt::Display for coqui_transport::Failure
 pub fn coqui_transport::Failure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub enum coqui_transport::ListenFault
+pub coqui_transport::ListenFault::Connection
+pub coqui_transport::ListenFault::Listener
+pub coqui_transport::ListenFault::Resources
+impl coqui_transport::ListenFault
+pub fn coqui_transport::ListenFault::of(&core::io::error::Error) -> Self
 #[non_exhaustive] pub struct coqui_transport::Capabilities
 pub coqui_transport::Capabilities::carrier: coqui_transport::Carrier
 pub coqui_transport::Capabilities::datagrams: core::option::Option<coqui_transport::Delivery>

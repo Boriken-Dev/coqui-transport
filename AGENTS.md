@@ -9,10 +9,10 @@ with the source at <https://github.com/Boriken-Dev/coqui-transport>.
 | `tokio` | `asynch::{AsyncChannel, AsyncConnector, AsyncListener, BoxFuture, StreamChannel, StreamChannelBuilder, StreamChannelParts, StreamChannelSettings}`, `asynch::prelude::StreamChannelSettingsSetters`, `Duplex` as `AsyncRead`/`AsyncWrite`, `AsyncConnector for tcp::Connector`, `AsyncListener for tokio::net::TcpListener`; on `tokio` with `io-util`, `net`, `sync`, `time` | async transports | off |
 | `process` | module `process`: `Launch`, `Exit`, `ErrorOutput`, `ProcessSettings`, `ProcessParts`, `ProcessBuilder`, `Process`, `Control`, `Diagnostics`, `Connector`, `RunSettings`, `RunSettingsSetters`, `Output`, `Limit`; `zeroize`, `rustix` (Unix) and `win32job` (Windows) | spawned child processes, programs run to their end | off |
 
-MSRV Rust 1.89. A default build depends on `coqui-builder` (by revision, with its `derive` feature: the settings types' description, fill, setters and builders, and `NonDefault`) and nothing beyond `std`. Version `0.0.0-alpha.0`, not published; the API may change in
+MSRV Rust 1.89. A default build depends on `coqui-builder` (by revision, with its `derive` feature: the settings types' description, fill, setters and builders, and `NonDefault`) and, on Unix, `libc` for its error numbers. Version `0.0.0-alpha.0`, not published; the API may change in
 any release before 1.0. The default build compiles for `wasm32-unknown-unknown`; `--features tokio` does not (tokio's `net`).
 
-Imports: the root holds `Channel`, `Datagrams`, `Delivery`, `Failure`, `Capabilities`, `Carrier`, `Connector`, `Listener`, `NonDefault`,
+Imports: the root holds `Channel`, `Datagrams`, `Delivery`, `Failure`, `Capabilities`, `Carrier`, `Connector`, `Listener`, `ListenFault`, `NonDefault`,
 `Duplex`, `Halves`, `Interrupt`, `Split`, `StreamChannel`, `StreamChannelBuilder`, `StreamChannelParts`, `StreamChannelSettings`. Public modules: `prelude`, `frame` (with `frame::versioned`), `memory`, `mux`, `stdio`,
 `tcp`, `asynch` (feature `tokio`), `process` (feature `process`).
 
@@ -127,9 +127,27 @@ pub trait Connector { type Connection; type Error: core::error::Error;
     fn connect(&self, timeout: Duration) -> Result<Self::Connection, Self::Error>; }
 pub trait Listener { type Connection; type Error: core::error::Error;
     fn accept(&self) -> Result<Self::Connection, Self::Error>; }
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum ListenFault { Connection, Resources, Listener }           // all there are: not non_exhaustive
+impl ListenFault { pub fn of(error: &std::io::Error) -> Self; }    // whose failure an error of accepting is
 ```
 
 Kept apart from channels: a transport implements only what it has. A connection is not an authenticated peer.
+
+What a host does when a listener gave no connection:
+
+| `ListenFault` | What it is | The host |
+| --- | --- | --- |
+| `Connection` | one connection was refused, broke or went away | goes on, at once |
+| `Resources` | no descriptor or memory left; the connection stays queued | waits, then goes on |
+| `Listener` | the listener's own failure | ends: it takes nothing more |
+
+`of` reads an error of `accept`, not of binding or of a connection already taken. By kind: aborted, reset, interrupted, timed
+out and would-block (nothing waiting on a non-blocking listener) are `Connection`; out of memory is `Resources`. By number:
+on Linux and Android `ENETDOWN`, `EPROTO`, `ENOPROTOOPT`, `EHOSTDOWN`, `ENONET`, `EHOSTUNREACH`, `EOPNOTSUPP`, `ENETUNREACH`
+(pending errors of the new socket, accept(2)) and `EPERM` (a firewall rule) are `Connection`; on other Unix systems `EPROTO`
+is. `EMFILE`, `ENFILE`, `ENOBUFS` and Windows `WSAEMFILE`, `WSAENOBUFS` are `Resources`. Anything else is `Listener`.
 
 ## Streams (crate root)
 

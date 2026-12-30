@@ -37,6 +37,8 @@ tokio = { version = "1", default-features = false, features = ["io-util", "net",
 zeroize = { version = "1", default-features = false, features = ["alloc"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
+# The error numbers `ListenFault` reads, which differ between systems and which std does not name. Constants only.
+libc = { version = "0.2", default-features = false }
 # Signalling a process group, reading a child's exit without collecting it, and pipe reads that can be given up, which
 # std does not offer.
 rustix = { version = "1", default-features = false, features = ["std", "process", "event"], optional = true }
